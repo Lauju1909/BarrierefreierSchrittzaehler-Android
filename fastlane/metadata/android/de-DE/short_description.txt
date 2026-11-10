@@ -1,0 +1,1 @@
+Barrierefreier Schrittzähler mit TalkBack, Sprachausgabe & Perioden-Statistik.

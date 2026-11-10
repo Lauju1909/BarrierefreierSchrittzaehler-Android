@@ -1,0 +1,11 @@
+Schrittzähler Barrierefrei ist eine intuitive und vollständig barrierefreie Gesundheits- und Bewegungs-App, speziell entwickelt für blinde, sehbehinderte und motorisch eingeschränkte Menschen sowie alle, die eine klare, werbefreie und datensparsame Schrittzählung schätzen.
+
+Hauptfunktionen:
+• 🔊 Optimiert für TalkBack & Screenreader: Alle Werte, Diagramme und Tabellen verfügen über präzise, sprechende Beschreibungen.
+• 📱 Schüttel-Geste (Shake-to-Speak): Handy kurz schütteln und der aktuelle Stand (Schritte, Kilometer, Kalorien, Gehzeit) wird sofort laut auf Deutsch vorgelesen!
+• ⏱️ Umfassende Statistiken: Detaillierte Auswertungen für Tag (Stundenverlauf), Woche (7-Tage-Vergleich & Wochenschnitt), Monat (Monatssumme & aktive Tage) und Jahr (12 Monate im Jahresüberblick).
+• 📏 Genaue Messwerte: Schritte, aktive Gehzeit in Minuten/Stunden, zurückgelegte Distanz in km und verbrannte Aktivitätskalorien basierend auf Körpergewicht und Schrittlänge.
+• 🔔 Zuverlässiges Hintergrund-Tracking: Zählt dank akkuschonendem Android-Hintergrunddienst auch weiter, wenn das Display ausgeschaltet oder das Handy in der Hosentasche ist.
+• 🎨 Barrierefreie Farbmodi: Maximaler Kontrast (Gelb auf Schwarz, Weiß auf Schwarz, Türkis auf Schwarz und klassischer Hellmodus).
+• 🔒 100% Datenschutz: Alle Gesundheits- und Sensordaten verbleiben lokal auf Ihrem Smartphone. Keine Cloud, kein Tracking, keine Werbung.
+• ⌨️ Volle Tastatursteuerung: Schnelltasten für alle Hauptfunktionen (S = Vorlesen, 1 = Heute, 2 = Woche, 3 = Monat, 4 = Jahr).

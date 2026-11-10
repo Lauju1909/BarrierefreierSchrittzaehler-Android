@@ -1,0 +1,29 @@
+{
+  "name": "barrierefreier-schrittzaehler-android",
+  "version": "1.0.0",
+  "description": "Barrierefreier Schrittzähler mit TalkBack-Optimierung, Audio-Feedback und Perioden-Statistiken für blinde und sehbehinderte Menschen",
+  "main": "index.js",
+  "scripts": {
+    "build": "echo \"Ready for packaging\"",
+    "test": "echo \"No test specified\" && exit 0"
+  },
+  "keywords": [
+    "accessibility",
+    "talkback",
+    "screenreader",
+    "step-counter",
+    "pedometer",
+    "blind",
+    "barrierefrei",
+    "lauju-store"
+  ],
+  "author": "Laurin Schneider",
+  "license": "MIT",
+  "dependencies": {
+    "@capacitor/android": "^8.5.2",
+    "@capacitor/app": "^8.1.1",
+    "@capacitor/cli": "^8.5.2",
+    "@capacitor/core": "^8.5.2",
+    "@capacitor/haptics": "^8.0.2"
+  }
+}

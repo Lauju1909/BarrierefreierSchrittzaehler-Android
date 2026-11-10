@@ -1,0 +1,11 @@
+Accessible Step Counter is an intuitive, fully accessible health and activity tracking app tailored for blind, visually impaired, and motor-impaired individuals, as well as anyone who appreciates clear, ad-free, privacy-first step tracking.
+
+Key Highlights:
+• 🔊 TalkBack & Screen Reader First: Every single metric, table, and setting provides rich, descriptive voice labels.
+• 📱 Shake-to-Speak: Just give your phone a gentle shake and it will instantly announce your current steps, distance, calories, and duration!
+• ⏱️ Detailed Timeframes: Clear breakdowns for Today (hourly distribution), Week (7-day history & average), Month (monthly total & goal days), and Year (all 12 months).
+• 📏 Accurate Measurements: Counts steps, active walking duration, distance in km, and calories burned based on your body weight and stride length.
+• 🔔 Reliable Background Tracking: Background foreground service keeps counting even when your screen is locked and your phone is inside your pocket.
+• 🎨 High Contrast Modes: Tailored color themes (Yellow on Black, White on Black, Cyan on Black, and Clean Light Mode).
+• 🔒 100% Privacy: All health data stays strictly on your local device. No telemetry, no cloud required, no ads.
+• ⌨️ Full Keyboard Shortcuts: Shortcut keys (S = Speak status, 1 = Today, 2 = Week, 3 = Month, 4 = Year).

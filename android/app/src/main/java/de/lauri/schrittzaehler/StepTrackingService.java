@@ -1,0 +1,250 @@
+package de.lauri.schrittzaehler;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.Vibrator;
+import android.speech.tts.TextToSpeech;
+import androidx.annotation.Nullable;
+import androidx.core.app.NotificationCompat;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+public class StepTrackingService extends Service implements SensorEventListener, TextToSpeech.OnInitListener {
+
+    public static final String CHANNEL_ID = "step_counter_service_channel";
+    public static final int NOTIFICATION_ID = 1001;
+    private static final String PREFS_NAME = "StepCounterPrefs";
+    private static final String KEY_TODAY_DATE = "today_date";
+    private static final String KEY_TODAY_STEPS = "today_steps";
+    private static final String KEY_INITIAL_HARDWARE_STEPS = "initial_hardware_steps";
+
+    private SensorManager sensorManager;
+    private Sensor stepCounterSensor;
+    private Sensor stepDetectorSensor;
+    private Sensor accelerometerSensor;
+
+    private SharedPreferences prefs;
+    private int todaySteps = 0;
+    private int initialHardwareSteps = -1;
+    private String currentDateStr = "";
+
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private Vibrator vibrator;
+
+    // Schüttel-Erkennung
+    private long lastShakeTimestamp = 0;
+    private float lastX = 0, lastY = 0, lastZ = 0;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+
+        // TTS initialisieren
+        tts = new TextToSpeech(this, this);
+
+        // Datum und Schritte laden
+        checkDateRollover();
+
+        // Sensoren registrieren
+        if (sensorManager != null) {
+            stepCounterSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
+            stepDetectorSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR);
+            accelerometerSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+
+            if (stepCounterSensor != null) {
+                sensorManager.registerListener(this, stepCounterSensor, SensorManager.SENSOR_DELAY_UI);
+            } else if (stepDetectorSensor != null) {
+                sensorManager.registerListener(this, stepDetectorSensor, SensorManager.SENSOR_DELAY_UI);
+            }
+
+            if (accelerometerSensor != null) {
+                sensorManager.registerListener(this, accelerometerSensor, SensorManager.SENSOR_DELAY_GAME);
+            }
+        }
+
+        createNotificationChannel();
+        startForeground(NOTIFICATION_ID, buildNotification());
+    }
+
+    private void checkDateRollover() {
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(new Date());
+        String savedDate = prefs.getString(KEY_TODAY_DATE, "");
+
+        if (!today.equals(savedDate)) {
+            // Neuer Tag -> Zähler zurücksetzen
+            currentDateStr = today;
+            todaySteps = 0;
+            initialHardwareSteps = -1;
+
+            prefs.edit()
+                    .putString(KEY_TODAY_DATE, today)
+                    .putInt(KEY_TODAY_STEPS, 0)
+                    .putInt(KEY_INITIAL_HARDWARE_STEPS, -1)
+                    .apply();
+        } else {
+            currentDateStr = savedDate;
+            todaySteps = prefs.getInt(KEY_TODAY_STEPS, 0);
+            initialHardwareSteps = prefs.getInt(KEY_INITIAL_HARDWARE_STEPS, -1);
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        checkDateRollover();
+        updateNotification();
+        return START_STICKY;
+    }
+
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        checkDateRollover();
+
+        // 1. Hardware Step Counter Sensor
+        if (event.sensor.getType() == Sensor.TYPE_STEP_COUNTER) {
+            int totalStepsFromReboot = (int) event.values[0];
+
+            if (initialHardwareSteps == -1 || totalStepsFromReboot < initialHardwareSteps) {
+                initialHardwareSteps = totalStepsFromReboot - todaySteps;
+                prefs.edit().putInt(KEY_INITIAL_HARDWARE_STEPS, initialHardwareSteps).apply();
+            }
+
+            todaySteps = Math.max(todaySteps, totalStepsFromReboot - initialHardwareSteps);
+            saveAndNotify();
+        }
+        // 2. Fallback: Step Detector
+        else if (event.sensor.getType() == Sensor.TYPE_STEP_DETECTOR) {
+            todaySteps++;
+            saveAndNotify();
+        }
+        // 3. Schüttel-Erkennung für Sprachansage
+        else if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
+            detectShake(event);
+        }
+    }
+
+    private void detectShake(SensorEvent event) {
+        long now = System.currentTimeMillis();
+        if (now - lastShakeTimestamp < 3000) return; // 3 Sek. Cooldown
+
+        float x = event.values[0];
+        float y = event.values[1];
+        float z = event.values[2];
+
+        float deltaX = Math.abs(x - lastX);
+        float deltaY = Math.abs(y - lastY);
+        float deltaZ = Math.abs(z - lastZ);
+
+        if ((deltaX > 16 && deltaY > 16) || (deltaX > 22 || deltaY > 22 || deltaZ > 22)) {
+            lastShakeTimestamp = now;
+            onShakeDetected();
+        }
+
+        lastX = x;
+        lastY = y;
+        lastZ = z;
+    }
+
+    private void onShakeDetected() {
+        if (vibrator != null) {
+            vibrator.vibrate(80);
+        }
+        announceStepsSpeech();
+    }
+
+    public void announceStepsSpeech() {
+        if (ttsReady && tts != null) {
+            String text = "Heute gelaufen: " + todaySteps + " Schritte.";
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "step_announcement");
+        }
+    }
+
+    private void saveAndNotify() {
+        prefs.edit().putInt(KEY_TODAY_STEPS, todaySteps).apply();
+        updateNotification();
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID,
+                    "Schrittzähler Aktivitäts-Dienst",
+                    NotificationManager.IMPORTANCE_LOW
+            );
+            channel.setDescription("Zeigt die aktuell gezählten Schritte für barrierefreies Tracking");
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) {
+                manager.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    private Notification buildNotification() {
+        Intent notificationIntent = new Intent(this, MainActivity.class);
+        PendingIntent pendingIntent = PendingIntent.getActivity(
+                this, 0, notificationIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle("Schrittzähler Barrierefrei")
+                .setContentText("Heute: " + todaySteps + " Schritte gelaufen")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentIntent(pendingIntent)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .build();
+    }
+
+    private void updateNotification() {
+        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager != null) {
+            manager.notify(NOTIFICATION_ID, buildNotification());
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+    @Override
+    public void onInit(int status) {
+        if (status == TextToSpeech.SUCCESS && tts != null) {
+            int result = tts.setLanguage(Locale.GERMAN);
+            ttsReady = (result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED);
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (sensorManager != null) {
+            sensorManager.unregisterListener(this);
+        }
+        if (tts != null) {
+            tts.stop();
+            tts.shutdown();
+        }
+        super.onDestroy();
+    }
+
+    @Nullable
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "appId": "de.lauri.schrittzaehler",
+  "appName": "Schrittzähler Barrierefrei",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}

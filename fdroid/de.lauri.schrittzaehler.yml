@@ -1,0 +1,41 @@
+Categories:
+  - Sports & Health
+License: MIT
+AuthorName: Lauju1909
+SourceCode: https://github.com/Lauju1909/BarrierefreierSchrittzaehler-Android
+IssueTracker: https://github.com/Lauju1909/BarrierefreierSchrittzaehler-Android/issues
+
+AutoName: Schrittzähler Barrierefrei
+Summary: Barrierefreier Schrittzähler mit TalkBack, Sprachausgabe & Perioden-Statistiken
+Description: |-
+  Schrittzähler Barrierefrei ist eine intuitive und vollständig barrierefreie Gesundheits- und Bewegungs-App,
+  speziell entwickelt für blinde, sehbehinderte und motorisch eingeschränkte Menschen.
+
+  Funktionen:
+  - Optimiert für Screenreader (Google TalkBack)
+  - Schüttel-Geste: Handy kurz schütteln liest den aktuellen Stand laut vor
+  - Ausführliche Statistiken für Tag (Stundenverlauf), Woche, Monat und Jahr
+  - Aktive Gehzeit, Distanz in Kilometern und verbrannte Kalorien
+  - Akkusparender Android-Hintergrunddienst (zählt auch bei ausgeschaltetem Display)
+  - Akustische Signale (Earcons) und haptisches Vibrationsfeedback
+  - Hoher Kontrast: Gelb auf Schwarz, Weiß auf Schwarz und Großschrift
+  - 100% offline & datenschutzfreundlich
+
+RepoType: git
+Repo: https://github.com/Lauju1909/BarrierefreierSchrittzaehler-Android.git
+
+Builds:
+  - versionName: '1.0.0'
+    versionCode: 1
+    commit: v1.0.0
+    subdir: android
+    init:
+      - npm ci
+      - npx cap sync android
+    gradle:
+      - assembleRelease
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: '1.0.0'
+CurrentVersionCode: 1

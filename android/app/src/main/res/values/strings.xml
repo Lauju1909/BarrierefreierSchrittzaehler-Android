@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Schrittzähler Barrierefrei</string>
+    <string name="title_activity_main">Schrittzähler Barrierefrei</string>
+    <string name="package_name">de.lauri.schrittzaehler</string>
+    <string name="custom_url_scheme">de.lauri.schrittzaehler</string>
+</resources>

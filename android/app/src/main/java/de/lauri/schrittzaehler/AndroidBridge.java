@@ -1,0 +1,57 @@
+package de.lauri.schrittzaehler;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Vibrator;
+import android.speech.tts.TextToSpeech;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+import java.util.Locale;
+
+public class AndroidBridge {
+
+    private final MainActivity activity;
+    private final WebView webView;
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+
+    public AndroidBridge(MainActivity activity, WebView webView) {
+        this.activity = activity;
+        this.webView = webView;
+
+        tts = new TextToSpeech(activity, status -> {
+            if (status == TextToSpeech.SUCCESS && tts != null) {
+                int res = tts.setLanguage(Locale.GERMAN);
+                ttsReady = (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED);
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public int getTodaySteps() {
+        SharedPreferences prefs = activity.getSharedPreferences("StepCounterPrefs", Context.MODE_PRIVATE);
+        return prefs.getInt("today_steps", 0);
+    }
+
+    @JavascriptInterface
+    public void speakText(String text) {
+        activity.runOnUiThread(() -> {
+            if (ttsReady && tts != null && text != null) {
+                tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bridge_speech");
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void vibrate(int durationMs) {
+        Vibrator v = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
+        if (v != null) {
+            v.vibrate(Math.min(durationMs, 2000));
+        }
+    }
+
+    @JavascriptInterface
+    public boolean isNativeAndroid() {
+        return true;
+    }
+}
