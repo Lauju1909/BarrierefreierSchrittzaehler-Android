@@ -13,6 +13,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
 
     private static final int PERMISSION_REQUEST_CODE = 2001;
+    private boolean isServiceRunningState = false;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -24,9 +25,8 @@ public class MainActivity extends BridgeActivity {
             webView.addJavascriptInterface(new AndroidBridge(this, webView), "AndroidBridge");
         }
 
-        // Berechtigungen anfordern und Hintergrund-Tracking starten
+        // Berechtigungen prüfen, aber Dienst NICHT automatisch starten (beim Start abgeschaltet!)
         checkAndRequestPermissions();
-        startStepService();
     }
 
     private void checkAndRequestPermissions() {
@@ -57,21 +57,29 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void startStepService() {
+    public void startStepService() {
         Intent serviceIntent = new Intent(this, StepTrackingService.class);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(serviceIntent);
         } else {
             startService(serviceIntent);
         }
+        isServiceRunningState = true;
+    }
+
+    public void stopStepService() {
+        Intent serviceIntent = new Intent(this, StepTrackingService.class);
+        stopService(serviceIntent);
+        isServiceRunningState = false;
+    }
+
+    public boolean isServiceRunning() {
+        return isServiceRunningState;
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == PERMISSION_REQUEST_CODE) {
-            // Nach Berechtigungserteilung Schritt-Service starten
-            startStepService();
-        }
+        // Berechtigungen erteilt, Dienst bleibt trotzdem erst mal abgeschaltet bis der Nutzer startet
     }
 }

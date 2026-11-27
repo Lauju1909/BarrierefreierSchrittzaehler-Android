@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
   <meta name="theme-color" content="#000000">
-  <meta name="description" content="Barrierefreier Schrittzähler für blinde und sehbehinderte Menschen mit TalkBack-Optimierung, Audio-Feedback und Perioden-Statistiken">
+  <meta name="description" content="Barrierefreier Schrittzähler für blinde und sehbehinderte Menschen mit TalkBack-Optimierung, Audio-Feedback und echten Perioden-Statistiken">
   <title>Schrittzähler Barrierefrei</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -61,90 +61,106 @@
 
       <!-- Große Schrittzahl-Hauptanzeige -->
       <div class="metric-card main-card" role="region" aria-label="Hauptanzeige Tagesfortschritt">
-        <div class="main-metric-label">Schritte heute</div>
-        <div class="main-metric-value" id="today-steps" aria-label="6250 Schritte">6.250</div>
+        <div class="main-metric-label">Schritte heute (Echte Daten)</div>
+        <div class="main-metric-value" id="today-steps" aria-label="0 Schritte">0</div>
         
-        <!-- Fortschrittsbalken und Prozentangabe -->
+        <!-- Fortschrittsbalken, Zielanzeige und Ziel-Wahl-Button -->
         <div class="goal-progress-box">
           <div class="progress-info">
-            <span id="today-progress-text">Ziel: 8.000 Schritte (78%)</span>
-            <span id="today-remaining-text" class="remaining-highlight">Noch 1.750 Schritte</span>
+            <span id="today-progress-text">Tagesziel: 6.000 Schritte (0%)</span>
+            <span id="today-remaining-text" class="remaining-highlight">Noch 6.000 Schritte</span>
           </div>
-          <div class="progress-bar-container" role="progressbar" id="today-progress-bar" aria-valuenow="78" aria-valuemin="0" aria-valuemax="100" aria-label="Fortschritt zum Tagesziel: 78 Prozent">
-            <div class="progress-bar-fill" id="today-progress-fill" style="width: 78%;"></div>
+          <div class="progress-bar-container" role="progressbar" id="today-progress-bar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-label="Fortschritt zum Tagesziel: 0 Prozent">
+            <div class="progress-bar-fill" id="today-progress-fill" style="width: 0%;"></div>
           </div>
-        </div>
-      </div>
-
-      <!-- Detail-Messwerte Raster (Gehzeit, Distanz, Kalorien, Schnitt) -->
-      <div class="metrics-grid" role="region" aria-label="Weitere Tagesmesswerte">
-        
-        <!-- Gehzeit -->
-        <div class="metric-card sub-card" tabindex="0" role="group" aria-label="Aktive Gehzeit heute: 52 Minuten">
-          <div class="metric-header">
-            <span class="metric-icon" aria-hidden="true">⏱️</span>
-            <span class="metric-title">Aktive Gehzeit</span>
-          </div>
-          <div class="metric-val" id="today-duration">52 Min.</div>
-          <div class="metric-sub" id="today-duration-sub">Bewegungszeit</div>
-        </div>
-
-        <!-- Distanz -->
-        <div class="metric-card sub-card" tabindex="0" role="group" aria-label="Zurückgelegte Distanz heute: 4,69 Kilometer">
-          <div class="metric-header">
-            <span class="metric-icon" aria-hidden="true">📏</span>
-            <span class="metric-title">Distanz</span>
-          </div>
-          <div class="metric-val" id="today-distance">4,69 km</div>
-          <div class="metric-sub" id="today-distance-sub">ca. 6.250 Schritte</div>
-        </div>
-
-        <!-- Kalorien -->
-        <div class="metric-card sub-card" tabindex="0" role="group" aria-label="Verbrannte Aktivitätskalorien heute: 281 Kilokalorien">
-          <div class="metric-header">
-            <span class="metric-icon" aria-hidden="true">🔥</span>
-            <span class="metric-title">Kalorien</span>
-          </div>
-          <div class="metric-val" id="today-calories">281 kcal</div>
-          <div class="metric-sub" id="today-calories-sub">Aktivitäts-Energie</div>
-        </div>
-
-        <!-- Schrittfrequenz / Tempo -->
-        <div class="metric-card sub-card" tabindex="0" role="group" aria-label="Durchschnittliches Gehtempo: 98 Schritte pro Minute">
-          <div class="metric-header">
-            <span class="metric-icon" aria-hidden="true">⚡</span>
-            <span class="metric-title">Gehtempo</span>
-          </div>
-          <div class="metric-val" id="today-pace">98 /min</div>
-          <div class="metric-sub" id="today-pace-sub">Mäßiges Spazierengehen</div>
-        </div>
-      </div>
-
-      <!-- Schnelle Audio-Steuerung und Sensor-Status -->
-      <section class="section-box" aria-labelledby="status-heading">
-        <h3 id="status-heading" class="section-title">Status & Schnellauslösung</h3>
-        <div class="status-content">
-          <p class="status-note" id="sensor-status-text">
-            🟢 <strong>Schrittsensor aktiv:</strong> Zählt im Hintergrund weiter.
-          </p>
-          <p class="shake-hint">
-            💡 <strong>Tipp für Blinde:</strong> Handy kurz kräftig schütteln liest den Stand sofort vor!
-          </p>
-          <div class="action-buttons-row">
-            <button id="btn-step-simulate" class="btn btn-secondary" aria-label="Testschritte simulieren (+50 Schritte für Vorführung)">
-              🚶 +50 Schritte (Test)
+          
+          <!-- Prominenter Button zur Zielauswahl -->
+          <div class="goal-action-bar">
+            <button id="btn-open-goal-modal" class="btn btn-goal" aria-label="Tagesziel selbst auswählen oder ändern. Aktuell: 6.000 Schritte">
+              🎯 Eigenes Ziel auswählen (<span id="goal-btn-label">6.000</span>)
             </button>
-            <button id="btn-toggle-tracking" class="btn btn-secondary" aria-label="Schrittzählung pausieren oder fortsetzen">
-              ⏸️ Zählung pausieren
+          </div>
+        </div>
+      </div>
+
+      <!-- Zentraler Steuerungsbereich: Starten/Pausieren (beim Start abgeschaltet) -->
+      <section class="section-box control-box" aria-labelledby="status-heading">
+        <h3 id="status-heading" class="section-title">Schrittzählung & Status</h3>
+        <div class="status-content">
+          <div class="status-badge-container">
+            <p class="status-note status-inactive" id="sensor-status-text" role="status" aria-live="polite">
+              🔴 <strong>Schrittzählung ist abgeschaltet:</strong> Tippe auf "Schrittzählung starten", um deine Schritte aufzuzeichnen.
+            </p>
+          </div>
+          
+          <!-- Großer, barrierefreier Start/Stopp-Hauptbutton -->
+          <button id="btn-toggle-tracking" class="btn btn-primary btn-large-start" aria-label="Schrittzählung jetzt starten">
+            ▶️ Schrittzählung starten
+          </button>
+
+          <p class="shake-hint">
+            💡 <strong>Tipp für Blinde:</strong> Ist die Zählung aktiv, liest ein kurzes Schütteln des Handys den aktuellen Stand laut vor!
+          </p>
+
+          <div class="action-buttons-row">
+            <button id="btn-step-simulate" class="btn btn-secondary" aria-label="Testschritte hinzufügen (+10 Schritte zum Ausprobieren)">
+              🚶 +10 Test-Schritte
+            </button>
+            <button id="btn-reset-today" class="btn btn-secondary" aria-label="Heutige Schritte auf 0 zurücksetzen">
+              🔄 Heute zurücksetzen
             </button>
           </div>
         </div>
       </section>
 
+      <!-- Detail-Messwerte Raster (Gehzeit, Distanz, Kalorien, Tempo) -->
+      <div class="metrics-grid" role="region" aria-label="Weitere Tagesmesswerte">
+        
+        <!-- Gehzeit -->
+        <div class="metric-card sub-card" tabindex="0" role="group" aria-label="Aktive Gehzeit heute: 0 Minuten">
+          <div class="metric-header">
+            <span class="metric-icon" aria-hidden="true">⏱️</span>
+            <span class="metric-title">Aktive Gehzeit</span>
+          </div>
+          <div class="metric-val" id="today-duration">0 Min.</div>
+          <div class="metric-sub" id="today-duration-sub">Nur bei Bewegung</div>
+        </div>
+
+        <!-- Distanz -->
+        <div class="metric-card sub-card" tabindex="0" role="group" aria-label="Zurückgelegte Distanz heute: 0,00 Kilometer">
+          <div class="metric-header">
+            <span class="metric-icon" aria-hidden="true">📏</span>
+            <span class="metric-title">Distanz</span>
+          </div>
+          <div class="metric-val" id="today-distance">0,00 km</div>
+          <div class="metric-sub" id="today-distance-sub">0 Schritte</div>
+        </div>
+
+        <!-- Kalorien -->
+        <div class="metric-card sub-card" tabindex="0" role="group" aria-label="Verbrannte Aktivitätskalorien heute: 0 Kilokalorien">
+          <div class="metric-header">
+            <span class="metric-icon" aria-hidden="true">🔥</span>
+            <span class="metric-title">Kalorien</span>
+          </div>
+          <div class="metric-val" id="today-calories">0 kcal</div>
+          <div class="metric-sub" id="today-calories-sub">Aktivitäts-Energie</div>
+        </div>
+
+        <!-- Schrittfrequenz / Tempo -->
+        <div class="metric-card sub-card" tabindex="0" role="group" aria-label="Durchschnittliches Gehtempo: 0 Schritte pro Minute">
+          <div class="metric-header">
+            <span class="metric-icon" aria-hidden="true">⚡</span>
+            <span class="metric-title">Gehtempo</span>
+          </div>
+          <div class="metric-val" id="today-pace">0 /min</div>
+          <div class="metric-sub" id="today-pace-sub">Noch keine Bewegung</div>
+        </div>
+      </div>
+
       <!-- Stundenübersicht des Tages (Barrierefreie Tabelle) -->
       <section class="section-box" aria-labelledby="hourly-heading">
-        <h3 id="hourly-heading" class="section-title">Stundenverlauf heute</h3>
-        <p class="sr-only">Tabelle mit den gelaufenen Schritten pro Stunde am heutigen Tag.</p>
+        <h3 id="hourly-heading" class="section-title">Echter Stundenverlauf heute</h3>
+        <p class="sr-only">Tabelle mit den tatsächlich gelaufenen Schritten pro Stunde am heutigen Tag.</p>
         <div class="table-container" tabindex="0" role="region" aria-label="Stundenverlauf Tabelle">
           <table class="accessible-table" id="hourly-table">
             <thead>
@@ -156,7 +172,7 @@
               </tr>
             </thead>
             <tbody id="hourly-tbody">
-              <!-- Dynamisch gefüllt -->
+              <!-- Dynamisch aus echten Daten befüllt -->
             </tbody>
           </table>
         </div>
@@ -165,39 +181,39 @@
 
     <!-- 2. WOCHE ANSICHT -->
     <section id="view-week" role="tabpanel" aria-labelledby="tab-week" class="view-panel" hidden>
-      <h2 class="section-title">Wochenübersicht (Letzte 7 Tage)</h2>
+      <h2 class="section-title">Wochenübersicht (Echte Aufzeichnungen)</h2>
       
       <!-- Wochen-Zusammenfassungskarte -->
       <div class="metric-card summary-card" role="region" aria-label="Wochen-Gesamtergebnis">
         <div class="summary-row">
           <div>
             <div class="summary-label">Wochenschnitt</div>
-            <div class="summary-val" id="week-avg">7.420 / Tag</div>
+            <div class="summary-val" id="week-avg">0 / Tag</div>
           </div>
           <div>
             <div class="summary-label">Wochensumme</div>
-            <div class="summary-val" id="week-total">51.940 Schritte</div>
+            <div class="summary-val" id="week-total">0 Schritte</div>
           </div>
         </div>
         <div class="summary-divider"></div>
         <div class="summary-row">
           <div>
             <div class="summary-label">Gesamtdistanz</div>
-            <div class="summary-val" id="week-distance">38,95 km</div>
+            <div class="summary-val" id="week-distance">0,00 km</div>
           </div>
           <div>
             <div class="summary-label">Gesamtkalorien</div>
-            <div class="summary-val" id="week-calories">2.337 kcal</div>
+            <div class="summary-val" id="week-calories">0 kcal</div>
           </div>
         </div>
         <div class="summary-highlight" id="week-best-day">
-          🌟 Bester Tag: Samstag mit 9.850 Schritten!
+          🌟 Noch keine Wochendaten vorhanden.
         </div>
       </div>
 
       <!-- Detail-Tabelle der 7 Wochentage -->
       <section class="section-box" aria-labelledby="week-table-heading">
-        <h3 id="week-table-heading" class="section-title">Tagesergebnisse der Woche</h3>
+        <h3 id="week-table-heading" class="section-title">Tagesergebnisse der letzten 7 Tage</h3>
         <div class="table-container" tabindex="0" role="region" aria-label="Wochenergebnisse Tabelle">
           <table class="accessible-table" id="week-table">
             <thead>
@@ -211,7 +227,7 @@
               </tr>
             </thead>
             <tbody id="week-tbody">
-              <!-- Dynamisch befüllt -->
+              <!-- Dynamisch aus echten Daten befüllt -->
             </tbody>
           </table>
         </div>
@@ -220,39 +236,39 @@
 
     <!-- 3. MONAT ANSICHT -->
     <section id="view-month" role="tabpanel" aria-labelledby="tab-month" class="view-panel" hidden>
-      <h2 class="section-title">Monatsübersicht (Aktueller Monat)</h2>
+      <h2 class="section-title">Monatsübersicht (Echte Aufzeichnungen)</h2>
 
       <!-- Monats-Zusammenfassungskarte -->
       <div class="metric-card summary-card" role="region" aria-label="Monats-Gesamtergebnis">
         <div class="summary-row">
           <div>
             <div class="summary-label">Monatssumme</div>
-            <div class="summary-val" id="month-total">218.400 Schritte</div>
+            <div class="summary-val" id="month-total">0 Schritte</div>
           </div>
           <div>
             <div class="summary-label">Tagesschnitt</div>
-            <div class="summary-val" id="month-avg">7.280 Schritte</div>
+            <div class="summary-val" id="month-avg">0 Schritte</div>
           </div>
         </div>
         <div class="summary-divider"></div>
         <div class="summary-row">
           <div>
             <div class="summary-label">Gehzeit Gesamt</div>
-            <div class="summary-val" id="month-duration">31 Std. 20 Min.</div>
+            <div class="summary-val" id="month-duration">0 Min.</div>
           </div>
           <div>
             <div class="summary-label">Distanz Gesamt</div>
-            <div class="summary-val" id="month-distance">163,8 km</div>
+            <div class="summary-val" id="month-distance">0,00 km</div>
           </div>
         </div>
         <div class="summary-highlight" id="month-goal-rate">
-          🎯 Zielerreichung: An 22 von 30 Tagen Ziel erreicht (73%)
+          🎯 Zielerreichung: 0 Tage
         </div>
       </div>
 
       <!-- Monats-Tabelle -->
       <section class="section-box" aria-labelledby="month-table-heading">
-        <h3 id="month-table-heading" class="section-title">Alle Tage im Monat</h3>
+        <h3 id="month-table-heading" class="section-title">Tage des aktuellen Monats</h3>
         <div class="table-container" tabindex="0" role="region" aria-label="Monatstage Tabelle">
           <table class="accessible-table" id="month-table">
             <thead>
@@ -274,39 +290,39 @@
 
     <!-- 4. JAHR ANSICHT -->
     <section id="view-year" role="tabpanel" aria-labelledby="tab-year" class="view-panel" hidden>
-      <h2 class="section-title">Jahresübersicht</h2>
+      <h2 class="section-title">Jahresübersicht (Echte Aufzeichnungen)</h2>
 
       <!-- Jahres-Zusammenfassungskarte -->
       <div class="metric-card summary-card" role="region" aria-label="Jahres-Gesamtergebnis">
         <div class="summary-row">
           <div>
             <div class="summary-label">Jahressumme</div>
-            <div class="summary-val" id="year-total">2.684.000 Schritte</div>
+            <div class="summary-val" id="year-total">0 Schritte</div>
           </div>
           <div>
             <div class="summary-label">Tagesschnitt</div>
-            <div class="summary-val" id="year-avg">7.353 Schritte/Tag</div>
+            <div class="summary-val" id="year-avg">0 Schritte/Tag</div>
           </div>
         </div>
         <div class="summary-divider"></div>
         <div class="summary-row">
           <div>
             <div class="summary-label">Gesamtdistanz</div>
-            <div class="summary-val" id="year-distance">2.013 km</div>
+            <div class="summary-val" id="year-distance">0 km</div>
           </div>
           <div>
             <div class="summary-label">Gesamtkalorien</div>
-            <div class="summary-val" id="year-calories">120.780 kcal</div>
+            <div class="summary-val" id="year-calories">0 kcal</div>
           </div>
         </div>
         <div class="summary-highlight" id="year-best-month">
-          🏆 Aktivster Monat: Juli mit 264.000 Schritten!
+          🏆 Noch keine Jahresdaten aufgezeichnet.
         </div>
       </div>
 
       <!-- Jahres-Tabelle (12 Monate) -->
       <section class="section-box" aria-labelledby="year-table-heading">
-        <h3 id="year-table-heading" class="section-title">Monatsübersicht des Jahres</h3>
+        <h3 id="year-table-heading" class="section-title">Monatsübersicht des laufenden Jahres</h3>
         <div class="table-container" tabindex="0" role="region" aria-label="Jahresmonate Tabelle">
           <table class="accessible-table" id="year-table">
             <thead>
@@ -328,6 +344,52 @@
 
   </main>
 
+  <!-- DIALOG: TAGESZIEL AUSWÄHLEN (SELBER WÄHLEN) -->
+  <dialog id="goal-dialog" class="settings-dialog" aria-labelledby="goal-dialog-title" aria-modal="true">
+    <div class="dialog-content">
+      <div class="dialog-header">
+        <h2 id="goal-dialog-title">🎯 Wähle dein tägliches Schrittziel</h2>
+        <button id="btn-close-goal-dialog" class="btn btn-close" aria-label="Zielauswahl schließen">✕</button>
+      </div>
+
+      <div class="dialog-body">
+        <p class="setting-desc" style="font-size: 1rem; color: var(--text-main); margin-bottom: 0.5rem;">
+          Wähle ein passendes Ziel aus den Empfehlungen oder gib eine eigene Wunsch-Schrittzahl ein:
+        </p>
+
+        <!-- Schnellwahl-Buttons -->
+        <div class="goal-preset-grid" role="group" aria-label="Schnellwahl Schrittziele">
+          <button type="button" class="btn btn-preset" data-goal="3000">
+            🌱 3.000 Schritte<br><small>Leichter Einstieg</small>
+          </button>
+          <button type="button" class="btn btn-preset" data-goal="5000">
+            🚶 5.000 Schritte<br><small>Regelmäßige Bewegung</small>
+          </button>
+          <button type="button" class="btn btn-preset active-preset" data-goal="6000">
+            ⭐ 6.000 Schritte<br><small>Gesundheitsempfehlung</small>
+          </button>
+          <button type="button" class="btn btn-preset" data-goal="8000">
+            🏃 8.000 Schritte<br><small>Aktiv durch den Tag</small>
+          </button>
+          <button type="button" class="btn btn-preset" data-goal="10000">
+            🏆 10.000 Schritte<br><small>Sehr sportlich</small>
+          </button>
+        </div>
+
+        <!-- Individuelle Eingabe -->
+        <div class="setting-item" style="margin-top: 1rem;">
+          <label for="custom-goal-input" class="setting-label">Oder eigenes Schrittziel eingeben:</label>
+          <input type="number" id="custom-goal-input" min="500" max="100000" step="250" value="6000" class="input-field" aria-describedby="custom-goal-hint">
+          <div id="custom-goal-hint" class="setting-desc">Tippe eine beliebige Schrittzahl zwischen 500 und 100.000 ein.</div>
+        </div>
+      </div>
+
+      <div class="dialog-footer">
+        <button id="btn-save-goal-choice" class="btn btn-primary">Dieses Ziel jetzt aktivieren</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- EINSTELLUNGEN MODAL DIALOG -->
   <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="dialog-title" aria-modal="true">
     <div class="dialog-content">
@@ -341,8 +403,8 @@
         <!-- Tagesziel -->
         <div class="setting-item">
           <label for="setting-daily-goal" class="setting-label">Tagesziel (in Schritten):</label>
-          <input type="number" id="setting-daily-goal" min="1000" max="50000" step="500" value="8000" class="input-field" aria-describedby="goal-desc">
-          <div id="goal-desc" class="setting-desc">Empfohlen für die Gesundheit sind 6.000 bis 10.000 Schritte täglich.</div>
+          <input type="number" id="setting-daily-goal" min="500" max="100000" step="500" value="6000" class="input-field" aria-describedby="goal-desc">
+          <div id="goal-desc" class="setting-desc">Hier kannst du dein Ziel jederzeit nachjustieren.</div>
         </div>
 
         <!-- Körpergewicht -->
@@ -412,7 +474,7 @@
         <!-- Datenverwaltung -->
         <div class="setting-item dialog-actions">
           <button id="btn-export-data" class="btn btn-secondary">💾 Daten exportieren (JSON)</button>
-          <button id="btn-reset-data" class="btn btn-danger">⚠️ Alle Daten zurücksetzen</button>
+          <button id="btn-reset-data" class="btn btn-danger">⚠️ Alle Daten auf 0 zurücksetzen</button>
         </div>
 
       </div>

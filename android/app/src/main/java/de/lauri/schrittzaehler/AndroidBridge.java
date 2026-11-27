@@ -28,6 +28,21 @@ public class AndroidBridge {
     }
 
     @JavascriptInterface
+    public void startNativeTracking() {
+        activity.runOnUiThread(() -> activity.startStepService());
+    }
+
+    @JavascriptInterface
+    public void stopNativeTracking() {
+        activity.runOnUiThread(() -> activity.stopStepService());
+    }
+
+    @JavascriptInterface
+    public boolean isTrackingServiceRunning() {
+        return activity.isServiceRunning();
+    }
+
+    @JavascriptInterface
     public int getTodaySteps() {
         SharedPreferences prefs = activity.getSharedPreferences("StepCounterPrefs", Context.MODE_PRIVATE);
         return prefs.getInt("today_steps", 0);

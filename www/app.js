@@ -11,31 +11,33 @@
   // ==========================================
   // 1. ZUSTAND & EINSTELLUNGEN
   // ==========================================
-  const STORAGE_KEY_STATE = 'barrierefrei_schrittzaehler_state_v1';
-  const STORAGE_KEY_SETTINGS = 'barrierefrei_schrittzaehler_settings_v1';
+  const STORAGE_KEY_STATE = 'barrierefrei_schrittzaehler_state_v2';
+  const STORAGE_KEY_SETTINGS = 'barrierefrei_schrittzaehler_settings_v2';
 
   // Standard-Einstellungen
   let settings = {
-    dailyGoal: 8000,
+    dailyGoal: 6000,          // Standardziel (vom Nutzer frei wählbar)
+    goalChosen: false,        // Hat der Nutzer bereits bewusst ein Ziel gewählt?
     weightKg: 75,
     stepLengthCm: 75,
     shakeEnabled: true,
-    speechInterval: 1000, // Alle 1000 Schritte Ansage
+    speechInterval: 1000,     // Alle 1000 Schritte Ansage
     soundEnabled: true,
     vibrationEnabled: true,
     theme: 'theme-yellow-black'
   };
 
-  // Anwendungszustand
+  // Anwendungszustand - Beginnt strikt mit ECHTEN DATEN (0 Schritte)
+  // Beim Start ist die Schrittzählung erst einmal ABGESCHALTET (isTracking: false)
   let state = {
-    isTracking: true,
-    todaySteps: 6250,
-    todayDurationMinutes: 52,
-    hourlyData: {},
-    weekData: [],
-    monthData: [],
-    yearData: [],
-    lastAnnouncedStepMilestone: 6000
+    realDataVersion: 2,
+    isTracking: false,        // Beim Start erst mal abgeschaltet!
+    todaySteps: 0,            // Echte Daten: Start bei 0 Schritten!
+    todayDurationMinutes: 0,  // Start bei 0 Minuten
+    currentDate: new Date().toISOString().slice(0, 10),
+    hourlyData: {},           // Echte stündliche Erfassung (nur bei Schritten)
+    history: [],              // Echte Tagesaufzeichnungen vergangener Tage
+    lastAnnouncedStepMilestone: 0
   };
 
   // Audio-Kontext für barrierefreie Earcons
@@ -90,13 +92,11 @@
     },
     stepTick: () => playTone(300, 0.04, 'sine', 0.05),
     milestone: () => {
-      // Zweiklang bei Meilenstein
       playTone(523.25, 0.15, 'sine', 0.15); // C5
       setTimeout(() => playTone(659.25, 0.15, 'sine', 0.15), 150); // E5
       setTimeout(() => playTone(783.99, 0.25, 'sine', 0.15), 300); // G5
     },
     goalReached: () => {
-      // Fanfare bei Zielerreichung
       const melody = [523.25, 659.25, 783.99, 1046.50];
       melody.forEach((freq, idx) => {
         setTimeout(() => playTone(freq, 0.2, 'triangle', 0.2), idx * 140);
@@ -135,7 +135,7 @@
   }
 
   function speakText(text) {
-    // 1. Prüfen, ob eine native Android-Brücke existiert
+    // 1. Native Android-Brücke
     if (window.AndroidBridge && typeof window.AndroidBridge.speakText === 'function') {
       window.AndroidBridge.speakText(text);
       return;
@@ -143,14 +143,13 @@
 
     // 2. Web Speech API (Browser & WebView)
     if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel(); // Vorherige Ansagen stoppen
+      window.speechSynthesis.cancel();
 
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'de-DE';
       utterance.rate = 1.0;
       utterance.pitch = 1.0;
 
-      // Deutsche Stimme bevorzugen
       const voices = window.speechSynthesis.getVoices();
       const germanVoice = voices.find(v => v.lang && v.lang.startsWith('de'));
       if (germanVoice) {
@@ -160,7 +159,6 @@
       window.speechSynthesis.speak(utterance);
     }
 
-    // Parallel in die Screenreader-Live-Region für TalkBack schreiben
     announceScreenReader(text, true);
   }
 
@@ -176,16 +174,21 @@
     const durationMin = state.todayDurationMinutes;
     const percent = Math.min(100, Math.round((steps / goal) * 100));
 
-    let speech = `Du bist heute ${steps.toLocaleString('de-DE')} Schritte gelaufen. ` +
+    let speech = "";
+    if (!state.isTracking) {
+      speech += "Achtung: Die Schrittzählung ist aktuell abgeschaltet. ";
+    }
+
+    speech += `Du bist heute ${steps.toLocaleString('de-DE')} Schritte gelaufen. ` +
       `Das entspricht ${distanceKm.toFixed(2).replace('.', ',')} Kilometern, ` +
-      `${calories} verbrannten Kalorien und ${durationMin} Minuten Gehzeit. ` +
-      `Du hast dein Tagesziel von ${goal.toLocaleString('de-DE')} Schritten zu ${percent} Prozent erreicht. `;
+      `${calories} verbrannten Kalorien und ${durationMin} Minuten aktiver Gehzeit. ` +
+      `Dein gewähltes Tagesziel liegt bei ${goal.toLocaleString('de-DE')} Schritten (bisher zu ${percent} Prozent erreicht). `;
 
     if (steps >= goal) {
-      speech += `Herzlichen Glückwunsch! Du hast dein Tagesziel für heute bereits übertroffen!`;
+      speech += `Großartig! Du hast dein Tagesziel bereits erreicht!`;
     } else {
       const remaining = goal - steps;
-      speech += `Noch ${remaining.toLocaleString('de-DE')} Schritte bis zum Ziel. Weiter so!`;
+      speech += `Noch ${remaining.toLocaleString('de-DE')} Schritte bis zum Ziel.`;
     }
 
     speakText(speech);
@@ -200,7 +203,6 @@
   }
 
   function calculateCalories(steps) {
-    // Standardformel nach MET-Verfahren für mäßiges Gehen (~0.04 - 0.05 kcal pro Schritt bei 70-80 kg)
     const factor = (settings.weightKg / 75.0) * 0.045;
     return Math.round(steps * factor);
   }
@@ -224,17 +226,13 @@
     if (!acc || acc.x === null) return;
 
     const currentTime = Date.now();
-    if (currentTime - lastShakeTime < 2500) {
-      // 2,5 Sekunden Mindestabstand zwischen Schüttel-Ansagen
-      return;
-    }
+    if (currentTime - lastShakeTime < 2500) return;
 
     if (lastX !== null) {
       const deltaX = Math.abs(acc.x - lastX);
       const deltaY = Math.abs(acc.y - lastY);
       const deltaZ = Math.abs(acc.z - lastZ);
 
-      // Schwellenwert für kräftiges Schütteln
       if ((deltaX > 15 && deltaY > 15) || (deltaX > 20 || deltaY > 20 || deltaZ > 20)) {
         lastShakeTime = currentTime;
         triggerVibrate([80, 50, 80]);
@@ -248,120 +246,63 @@
   }
 
   // ==========================================
-  // 7. BEISPIELDATEN-GENERATOR (Statistiken)
+  // 7. ECHTE DATENVERWALTUNG & TAGESWECHSEL (Keine Mock-Daten!)
   // ==========================================
-  function generateHistoricalData() {
-    // 1. Stunden-Verteilung für heute
-    const hourly = {};
-    const currentHour = new Date().getHours();
-    for (let h = 6; h <= currentHour; h++) {
-      const hourStr = `${h.toString().padStart(2, '0')}:00 - ${(h + 1).toString().padStart(2, '0')}:00`;
-      const stepsInHour = Math.floor(400 + Math.random() * 850);
-      const durMin = Math.round(stepsInHour / 100);
-      hourly[hourStr] = {
-        steps: stepsInHour,
-        duration: durMin,
-        distance: ((stepsInHour * settings.stepLengthCm) / 100000).toFixed(2)
-      };
+  function checkDateRollover() {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (state.currentDate && state.currentDate !== todayStr) {
+      // Datum hat gewechselt: alten Tag in der echten Historie archivieren
+      if (state.todaySteps > 0 || state.todayDurationMinutes > 0) {
+        state.history.push({
+          date: state.currentDate,
+          steps: state.todaySteps,
+          duration: state.todayDurationMinutes,
+          distance: calculateDistanceKm(state.todaySteps),
+          calories: calculateCalories(state.todaySteps),
+          goal: settings.dailyGoal,
+          goalReached: state.todaySteps >= settings.dailyGoal
+        });
+      }
+      // Heutigen Tag frisch auf 0 zurücksetzen
+      state.currentDate = todayStr;
+      state.todaySteps = 0;
+      state.todayDurationMinutes = 0;
+      state.hourlyData = {};
+      state.lastAnnouncedStepMilestone = 0;
+      saveState();
     }
-    state.hourlyData = hourly;
-
-    // 2. Wochen-Daten (Letzte 7 Tage)
-    const weekdays = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
-    const week = [];
-    const today = new Date();
-
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(today);
-      d.setDate(today.getDate() - i);
-      const dayName = (i === 0) ? 'Heute' : (i === 1 ? 'Gestern' : weekdays[d.getDay()]);
-      const dateFormatted = `${d.getDate().toString().padStart(2, '0')}.${(d.getMonth() + 1).toString().padStart(2, '0')}.`;
-      
-      const steps = (i === 0) ? state.todaySteps : Math.floor(6500 + Math.sin(i * 1.5) * 2800 + Math.random() * 1000);
-      const durMin = (i === 0) ? state.todayDurationMinutes : Math.round(steps / 95);
-      const km = calculateDistanceKm(steps);
-      const kcal = calculateCalories(steps);
-      const reached = steps >= settings.dailyGoal;
-
-      week.push({
-        label: `${dayName} (${dateFormatted})`,
-        dayName: dayName,
-        date: dateFormatted,
-        steps: steps,
-        duration: durMin,
-        distance: km,
-        calories: kcal,
-        goalReached: reached
-      });
-    }
-    state.weekData = week;
-
-    // 3. Monats-Daten (30 Tage)
-    const month = [];
-    for (let day = 1; day <= 30; day++) {
-      const steps = Math.floor(5800 + Math.cos(day * 0.4) * 2200 + Math.random() * 1400);
-      month.push({
-        day: `${day}. des Monats`,
-        steps: steps,
-        duration: Math.round(steps / 92),
-        distance: calculateDistanceKm(steps),
-        goalReached: steps >= settings.dailyGoal
-      });
-    }
-    state.monthData = month;
-
-    // 4. Jahres-Daten (12 Monate)
-    const monthNames = [
-      'Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
-      'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'
-    ];
-    const year = [];
-    monthNames.forEach((mName, idx) => {
-      const daysInMonth = (idx === 1) ? 28 : (idx % 2 === 0 ? 31 : 30);
-      const avgSteps = Math.floor(6800 + (idx >= 4 && idx <= 8 ? 2000 : 0) + Math.random() * 600);
-      const totalSteps = avgSteps * daysInMonth;
-      const totalKm = calculateDistanceKm(totalSteps);
-      const totalHours = Math.round((totalSteps / 95) / 60);
-
-      year.push({
-        monthName: mName,
-        totalSteps: totalSteps,
-        dailyAvg: avgSteps,
-        distanceKm: totalKm,
-        durationHours: totalHours
-      });
-    });
-    state.yearData = year;
   }
 
   // ==========================================
   // 8. BENUTZEROBERFLÄCHE AKTUALISIEREN
   // ==========================================
   function updateUI() {
+    checkDateRollover();
+
     const steps = state.todaySteps;
     const goal = settings.dailyGoal;
     const distanceKm = calculateDistanceKm(steps);
     const calories = calculateCalories(steps);
     const durationMin = state.todayDurationMinutes;
-    const percent = Math.min(100, Math.round((steps / goal) * 100));
+    const percent = goal > 0 ? Math.min(100, Math.round((steps / goal) * 100)) : 0;
     const remaining = Math.max(0, goal - steps);
 
     // 1. Hauptanzeige
     const stepsEl = document.getElementById('today-steps');
     if (stepsEl) {
       stepsEl.textContent = steps.toLocaleString('de-DE');
-      stepsEl.setAttribute('aria-label', `${steps.toLocaleString('de-DE')} Schritte`);
+      stepsEl.setAttribute('aria-label', `${steps.toLocaleString('de-DE')} Schritte heute`);
     }
 
-    // Fortschrittsbalken & Text
+    // Fortschrittsbalken & Zielanzeige
     const progressTextEl = document.getElementById('today-progress-text');
     if (progressTextEl) {
-      progressTextEl.textContent = `Ziel: ${goal.toLocaleString('de-DE')} Schritte (${percent}%)`;
+      progressTextEl.textContent = `Tagesziel: ${goal.toLocaleString('de-DE')} Schritte (${percent}%)`;
     }
 
     const remainingTextEl = document.getElementById('today-remaining-text');
     if (remainingTextEl) {
-      if (steps >= goal) {
+      if (steps >= goal && goal > 0) {
         remainingTextEl.textContent = `🎉 Ziel erreicht! (+${(steps - goal).toLocaleString('de-DE')})`;
       } else {
         remainingTextEl.textContent = `Noch ${remaining.toLocaleString('de-DE')} Schritte`;
@@ -376,7 +317,39 @@
       progressFill.style.width = `${percent}%`;
     }
 
-    // 2. Nebenmetriken (Gehzeit, Distanz, Kalorien, Tempo)
+    // Button Label für Zielwahl
+    const goalBtnLabel = document.getElementById('goal-btn-label');
+    if (goalBtnLabel) {
+      goalBtnLabel.textContent = `${goal.toLocaleString('de-DE')} Schritte`;
+    }
+
+    // 2. Status & Start/Stopp-Button
+    const statusTextEl = document.getElementById('sensor-status-text');
+    const btnToggle = document.getElementById('btn-toggle-tracking');
+
+    if (state.isTracking) {
+      if (btnToggle) {
+        btnToggle.innerHTML = '⏸️ Schrittzählung pausieren';
+        btnToggle.setAttribute('aria-label', 'Schrittzählung pausieren');
+        btnToggle.classList.add('is-active');
+      }
+      if (statusTextEl) {
+        statusTextEl.className = 'status-note status-active';
+        statusTextEl.innerHTML = '🟢 <strong>Schrittzählung ist aktiv:</strong> Zählt deine Schritte im Hintergrund.';
+      }
+    } else {
+      if (btnToggle) {
+        btnToggle.innerHTML = '▶️ Schrittzählung starten';
+        btnToggle.setAttribute('aria-label', 'Schrittzählung jetzt starten');
+        btnToggle.classList.remove('is-active');
+      }
+      if (statusTextEl) {
+        statusTextEl.className = 'status-note status-inactive';
+        statusTextEl.innerHTML = '🔴 <strong>Schrittzählung ist abgeschaltet:</strong> Tippe auf "Schrittzählung starten", um deine Schritte aufzuzeichnen.';
+      }
+    }
+
+    // 3. Nebenmetriken (Gehzeit, Distanz, Kalorien, Tempo)
     const durEl = document.getElementById('today-duration');
     if (durEl) {
       durEl.textContent = `${durationMin} Min.`;
@@ -398,12 +371,12 @@
 
     const paceEl = document.getElementById('today-pace');
     if (paceEl) {
-      const paceVal = durationMin > 0 ? Math.round(steps / durationMin) : 95;
+      const paceVal = durationMin > 0 ? Math.round(steps / durationMin) : 0;
       paceEl.textContent = `${paceVal} /min`;
-      paceEl.closest('.sub-card').setAttribute('aria-label', `Durchschnittliches Gehtempo: ${paceVal} Schritte pro Minute`);
+      paceEl.closest('.sub-card').setAttribute('aria-label', `Gehtempo: ${paceVal} Schritte pro Minute`);
     }
 
-    // 3. Tabellen aktualisieren
+    // 4. Tabellen mit ECHTEN Daten rendern
     renderHourlyTable();
     renderWeekTable();
     renderMonthTable();
@@ -417,7 +390,7 @@
 
     const entries = Object.entries(state.hourlyData);
     if (entries.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;">Noch keine Aufzeichnungen für heute vorhanden.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding: 1.2rem; color: var(--text-muted);">Noch keine Schritte heute aufgezeichnet. Starte die Zählung und bewege dich!</td></tr>`;
       return;
     }
 
@@ -435,38 +408,90 @@
 
   function renderWeekTable() {
     const tbody = document.getElementById('week-tbody');
-    if (!tbody || !state.weekData) return;
+    if (!tbody) return;
     tbody.innerHTML = '';
+
+    const weekdays = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+    const today = new Date();
+    const last7Days = [];
 
     let totalSteps = 0;
     let totalKm = 0;
     let totalCal = 0;
     let bestDay = null;
 
-    state.weekData.forEach(day => {
-      totalSteps += day.steps;
-      totalKm += day.distance;
-      totalCal += day.calories;
+    // Die letzten 7 Kalendertage berechnen
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - i);
+      const dateStr = d.toISOString().slice(0, 10);
+      const dayName = (i === 0) ? 'Heute' : (i === 1 ? 'Gestern' : weekdays[d.getDay()]);
+      const dateFormatted = `${d.getDate().toString().padStart(2, '0')}.${(d.getMonth() + 1).toString().padStart(2, '0')}.`;
 
-      if (!bestDay || day.steps > bestDay.steps) {
-        bestDay = day;
+      let daySteps = 0;
+      let dayDuration = 0;
+      let dayDistance = 0;
+      let dayCalories = 0;
+      let dayGoal = settings.dailyGoal;
+      let hasData = false;
+
+      if (i === 0) {
+        // Heute
+        daySteps = state.todaySteps;
+        dayDuration = state.todayDurationMinutes;
+        dayDistance = calculateDistanceKm(state.todaySteps);
+        dayCalories = calculateCalories(state.todaySteps);
+        hasData = daySteps > 0;
+      } else {
+        // Vergangene Tage aus echten gespeicherten Daten suchen
+        const found = (state.history || []).find(h => h.date === dateStr);
+        if (found) {
+          daySteps = found.steps;
+          dayDuration = found.duration;
+          dayDistance = found.distance;
+          dayCalories = found.calories;
+          dayGoal = found.goal || settings.dailyGoal;
+          hasData = true;
+        }
       }
 
+      totalSteps += daySteps;
+      totalKm += dayDistance;
+      totalCal += dayCalories;
+
+      if (daySteps > 0 && (!bestDay || daySteps > bestDay.steps)) {
+        bestDay = { label: `${dayName} (${dateFormatted})`, steps: daySteps };
+      }
+
+      last7Days.push({
+        label: `${dayName} (${dateFormatted})`,
+        steps: daySteps,
+        duration: dayDuration,
+        distance: dayDistance,
+        calories: dayCalories,
+        hasData: hasData,
+        goalReached: daySteps >= dayGoal && daySteps > 0
+      });
+    }
+
+    last7Days.forEach(day => {
       const row = document.createElement('tr');
-      const statusIcon = day.goalReached ? '✅ Erreicht' : '⏳ Offen';
+      const statusText = day.hasData 
+        ? (day.goalReached ? '✅ Ziel erreicht' : '⏳ Unter Ziel') 
+        : '— Keine Daten';
+
       row.innerHTML = `
         <th scope="row"><strong>${day.label}</strong></th>
         <td>${day.steps.toLocaleString('de-DE')}</td>
         <td>${day.duration} Min.</td>
         <td>${day.distance.toFixed(2).replace('.', ',')} km</td>
         <td>${day.calories} kcal</td>
-        <td>${statusIcon}</td>
+        <td>${statusText}</td>
       `;
       tbody.appendChild(row);
     });
 
-    // Wochen-Zusammenfassungskarte
-    const avgSteps = Math.round(totalSteps / state.weekData.length);
+    const avgSteps = Math.round(totalSteps / 7);
     const avgEl = document.getElementById('week-avg');
     const totalEl = document.getElementById('week-total');
     const distEl = document.getElementById('week-distance');
@@ -477,43 +502,77 @@
     if (totalEl) totalEl.textContent = `${totalSteps.toLocaleString('de-DE')} Schritte`;
     if (distEl) distEl.textContent = `${totalKm.toFixed(2).replace('.', ',')} km`;
     if (calEl) calEl.textContent = `${totalCal.toLocaleString('de-DE')} kcal`;
-    if (bestEl && bestDay) {
-      bestEl.textContent = `🌟 Bester Tag: ${bestDay.label} mit ${bestDay.steps.toLocaleString('de-DE')} Schritten!`;
+    if (bestEl) {
+      if (bestDay) {
+        bestEl.textContent = `🌟 Bester Tag der Woche: ${bestDay.label} mit ${bestDay.steps.toLocaleString('de-DE')} Schritten!`;
+      } else {
+        bestEl.textContent = `🌟 Noch keine aufgezeichneten Schritte in dieser Woche.`;
+      }
     }
   }
 
   function renderMonthTable() {
     const tbody = document.getElementById('month-tbody');
-    if (!tbody || !state.monthData) return;
+    if (!tbody) return;
     tbody.innerHTML = '';
 
-    let totalSteps = 0;
-    let totalKm = 0;
-    let totalDurationMin = 0;
-    let goalsMet = 0;
+    const today = new Date();
+    const currentYear = today.getFullYear();
+    const currentMonth = today.getMonth();
+    const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+    const currentDayNum = today.getDate();
 
-    state.monthData.forEach(day => {
-      totalSteps += day.steps;
-      totalKm += day.distance;
-      totalDurationMin += day.duration;
-      if (day.goalReached) goalsMet++;
+    let totalMonthSteps = 0;
+    let totalMonthKm = 0;
+    let totalMonthMinutes = 0;
+    let daysWithGoalReached = 0;
+    let activeDaysCount = 0;
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dateStr = `${currentYear}-${(currentMonth + 1).toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
+      let daySteps = 0;
+      let dayDuration = 0;
+      let dayDistance = 0;
+      let hasRecord = false;
+
+      if (day === currentDayNum) {
+        daySteps = state.todaySteps;
+        dayDuration = state.todayDurationMinutes;
+        dayDistance = calculateDistanceKm(state.todaySteps);
+        hasRecord = daySteps > 0;
+      } else if (day < currentDayNum) {
+        const found = (state.history || []).find(h => h.date === dateStr);
+        if (found) {
+          daySteps = found.steps;
+          dayDuration = found.duration;
+          dayDistance = found.distance;
+          hasRecord = true;
+        }
+      }
+
+      if (hasRecord) activeDaysCount++;
+      totalMonthSteps += daySteps;
+      totalMonthKm += dayDistance;
+      totalMonthMinutes += dayDuration;
+      if (daySteps >= settings.dailyGoal && daySteps > 0) {
+        daysWithGoalReached++;
+      }
 
       const row = document.createElement('tr');
+      const goalBadge = daySteps >= settings.dailyGoal && daySteps > 0 ? '✅ Erreicht' : (hasRecord ? '⏳ Offen' : '—');
       row.innerHTML = `
-        <th scope="row"><strong>${day.day}</strong></th>
-        <td>${day.steps.toLocaleString('de-DE')}</td>
-        <td>${day.duration} Min.</td>
-        <td>${day.distance.toFixed(2).replace('.', ',')} km</td>
-        <td>${day.goalReached ? '✅' : '—'}</td>
+        <th scope="row"><strong>${day}. ${today.toLocaleString('de-DE', { month: 'short' })}</strong></th>
+        <td>${daySteps.toLocaleString('de-DE')}</td>
+        <td>${dayDuration} Min.</td>
+        <td>${dayDistance.toFixed(2).replace('.', ',')} km</td>
+        <td>${goalBadge}</td>
       `;
       tbody.appendChild(row);
-    });
+    }
 
-    const totalDays = state.monthData.length;
-    const avgSteps = Math.round(totalSteps / totalDays);
-    const hours = Math.floor(totalDurationMin / 60);
-    const mins = totalDurationMin % 60;
-    const goalRatePercent = Math.round((goalsMet / totalDays) * 100);
+    const avgSteps = activeDaysCount > 0 ? Math.round(totalMonthSteps / activeDaysCount) : 0;
+    const hours = Math.floor(totalMonthMinutes / 60);
+    const mins = totalMonthMinutes % 60;
 
     const mTotalEl = document.getElementById('month-total');
     const mAvgEl = document.getElementById('month-avg');
@@ -521,39 +580,70 @@
     const mDistEl = document.getElementById('month-distance');
     const mGoalRateEl = document.getElementById('month-goal-rate');
 
-    if (mTotalEl) mTotalEl.textContent = `${totalSteps.toLocaleString('de-DE')} Schritte`;
+    if (mTotalEl) mTotalEl.textContent = `${totalMonthSteps.toLocaleString('de-DE')} Schritte`;
     if (mAvgEl) mAvgEl.textContent = `${avgSteps.toLocaleString('de-DE')} Schritte`;
     if (mDurEl) mDurEl.textContent = `${hours} Std. ${mins} Min.`;
-    if (mDistEl) mDistEl.textContent = `${totalKm.toFixed(1).replace('.', ',')} km`;
+    if (mDistEl) mDistEl.textContent = `${totalMonthKm.toFixed(1).replace('.', ',')} km`;
     if (mGoalRateEl) {
-      mGoalRateEl.textContent = `🎯 Zielerreichung: An ${goalsMet} von ${totalDays} Tagen Ziel erreicht (${goalRatePercent}%)`;
+      mGoalRateEl.textContent = `🎯 Zielerreichung: An ${daysWithGoalReached} Tagen im Monat Ziel erreicht!`;
     }
   }
 
   function renderYearTable() {
     const tbody = document.getElementById('year-tbody');
-    if (!tbody || !state.yearData) return;
+    if (!tbody) return;
     tbody.innerHTML = '';
+
+    const monthNames = [
+      'Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
+      'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'
+    ];
+    const today = new Date();
+    const currentYear = today.getFullYear();
+    const currentMonthIdx = today.getMonth();
 
     let totalYearSteps = 0;
     let totalYearKm = 0;
     let bestMonth = null;
 
-    state.yearData.forEach(m => {
-      totalYearSteps += m.totalSteps;
-      totalYearKm += m.distanceKm;
+    monthNames.forEach((mName, idx) => {
+      let monthSteps = 0;
+      let monthDurationMin = 0;
 
-      if (!bestMonth || m.totalSteps > bestMonth.totalSteps) {
-        bestMonth = m;
+      // Schritte aus History zusammenrechnen
+      const monthPrefix = `${currentYear}-${(idx + 1).toString().padStart(2, '0')}`;
+      (state.history || []).forEach(h => {
+        if (h.date && h.date.startsWith(monthPrefix)) {
+          monthSteps += h.steps || 0;
+          monthDurationMin += h.duration || 0;
+        }
+      });
+
+      // Wenn aktueller Monat, heutige Schritte dazurechnen
+      if (idx === currentMonthIdx) {
+        monthSteps += state.todaySteps;
+        monthDurationMin += state.todayDurationMinutes;
+      }
+
+      const monthKm = calculateDistanceKm(monthSteps);
+      const daysPassed = (idx === currentMonthIdx) ? today.getDate() : 30;
+      const dailyAvg = daysPassed > 0 ? Math.round(monthSteps / daysPassed) : 0;
+      const hours = Math.round(monthDurationMin / 60);
+
+      totalYearSteps += monthSteps;
+      totalYearKm += monthKm;
+
+      if (monthSteps > 0 && (!bestMonth || monthSteps > bestMonth.steps)) {
+        bestMonth = { name: mName, steps: monthSteps };
       }
 
       const row = document.createElement('tr');
       row.innerHTML = `
-        <th scope="row"><strong>${m.monthName}</strong></th>
-        <td>${m.totalSteps.toLocaleString('de-DE')}</td>
-        <td>${m.dailyAvg.toLocaleString('de-DE')} / Tag</td>
-        <td>${m.distanceKm.toFixed(0).replace('.', ',')} km</td>
-        <td>${m.durationHours} Std.</td>
+        <th scope="row"><strong>${mName}</strong></th>
+        <td>${monthSteps.toLocaleString('de-DE')}</td>
+        <td>${dailyAvg.toLocaleString('de-DE')} / Tag</td>
+        <td>${monthKm.toFixed(0).replace('.', ',')} km</td>
+        <td>${hours} Std.</td>
       `;
       tbody.appendChild(row);
     });
@@ -564,29 +654,34 @@
     const yCalEl = document.getElementById('year-calories');
     const yBestEl = document.getElementById('year-best-month');
 
-    const totalDaysYear = 365;
-    const dailyAvgYear = Math.round(totalYearSteps / totalDaysYear);
     const totalCalYear = calculateCalories(totalYearSteps);
 
     if (yTotalEl) yTotalEl.textContent = `${totalYearSteps.toLocaleString('de-DE')} Schritte`;
-    if (yAvgEl) yAvgEl.textContent = `${dailyAvgYear.toLocaleString('de-DE')} Schritte/Tag`;
+    if (yAvgEl) yAvgEl.textContent = `${Math.round(totalYearSteps / (today.getDate() || 1)).toLocaleString('de-DE')} Schritte/Tag`;
     if (yDistEl) yDistEl.textContent = `${totalYearKm.toFixed(0).replace('.', ',')} km`;
     if (yCalEl) yCalEl.textContent = `${totalCalYear.toLocaleString('de-DE')} kcal`;
-    if (yBestEl && bestMonth) {
-      yBestEl.textContent = `🏆 Aktivster Monat: ${bestMonth.monthName} mit ${bestMonth.totalSteps.toLocaleString('de-DE')} Schritten!`;
+    if (yBestEl) {
+      if (bestMonth) {
+        yBestEl.textContent = `🏆 Aktivster Monat: ${bestMonth.name} mit ${bestMonth.steps.toLocaleString('de-DE')} Schritten!`;
+      } else {
+        yBestEl.textContent = `🏆 Noch keine Jahresdaten aufgezeichnet.`;
+      }
     }
   }
 
   // ==========================================
-  // 9. SCHRITTE HINZUFÜGEN & SIMULATION
+  // 9. SCHRITTE HINZUFÜGEN (Echte Messung & Simulation)
   // ==========================================
   function addSteps(count) {
-    if (!state.isTracking) return;
+    if (!state.isTracking) {
+      announceScreenReader('Schrittzählung ist aktuell abgeschaltet. Bitte zuerst starten.');
+      return;
+    }
 
     const previousSteps = state.todaySteps;
     state.todaySteps += count;
 
-    // Gehzeit aktualisieren (ca. 100 Schritte pro Minute)
+    // Gehzeit aktualisieren (ca. 100 Schritte = 1 Minute)
     const additionalMin = Math.max(1, Math.round(count / 100));
     state.todayDurationMinutes += additionalMin;
 
@@ -600,11 +695,10 @@
     state.hourlyData[currentHourStr].duration += additionalMin;
     state.hourlyData[currentHourStr].distance = ((state.hourlyData[currentHourStr].steps * settings.stepLengthCm) / 100000).toFixed(2);
 
-    // Audio & Haptik
     soundEffects.stepTick();
     triggerVibrate(25);
 
-    // Meilenstein-Prüfung (z. B. alle 1000 Schritte)
+    // Meilenstein-Prüfung
     if (settings.speechInterval > 0) {
       const interval = settings.speechInterval;
       const currentMilestone = Math.floor(state.todaySteps / interval) * interval;
@@ -620,7 +714,7 @@
     if (previousSteps < settings.dailyGoal && state.todaySteps >= settings.dailyGoal) {
       soundEffects.goalReached();
       triggerVibrate([100, 50, 100, 50, 150]);
-      speakText(`Glückwunsch! Du hast dein Tagesziel von ${settings.dailyGoal.toLocaleString('de-DE')} Schritten erreicht!`);
+      speakText(`Herzlichen Glückwunsch! Du hast dein gewähltes Tagesziel von ${settings.dailyGoal.toLocaleString('de-DE')} Schritten erreicht!`);
     }
 
     saveState();
@@ -690,12 +784,20 @@
       const saved = localStorage.getItem(STORAGE_KEY_STATE);
       if (saved) {
         state = Object.assign(state, JSON.parse(saved));
-      } else {
-        generateHistoricalData();
       }
     } catch (e) {
       console.warn('Could not load state', e);
-      generateHistoricalData();
+    }
+
+    // Sicherstellen, dass keine alten Mock-Werte (wie 6250) vorhanden sind
+    if (!state.realDataVersion || state.realDataVersion < 2) {
+      state.realDataVersion = 2;
+      state.todaySteps = 0;
+      state.todayDurationMinutes = 0;
+      state.hourlyData = {};
+      state.history = [];
+      state.isTracking = false; // Beim Start erst mal abgeschaltet!
+      saveState();
     }
   }
 
@@ -734,36 +836,123 @@
     const btnSimulate = document.getElementById('btn-step-simulate');
     if (btnSimulate) {
       btnSimulate.addEventListener('click', () => {
-        addSteps(50);
-        announceScreenReader('50 Testschritte hinzugefügt');
+        if (!state.isTracking) {
+          speakText('Die Schrittzählung ist noch abgeschaltet. Bitte tippe zuerst auf Schrittzählung starten.');
+          return;
+        }
+        addSteps(10);
+        announceScreenReader('10 Schritte hinzugefügt');
       });
     }
 
-    // 4. Tracking Pausieren / Fortsetzen
-    const btnToggle = document.getElementById('btn-toggle-tracking');
-    if (btnToggle) {
-      btnToggle.addEventListener('click', () => {
-        state.isTracking = !state.isTracking;
-        const statusText = document.getElementById('sensor-status-text');
-        if (state.isTracking) {
-          btnToggle.innerHTML = '⏸️ Zählung pausieren';
-          btnToggle.setAttribute('aria-label', 'Schrittzählung pausieren');
-          if (statusText) statusText.innerHTML = '🟢 <strong>Schrittsensor aktiv:</strong> Zählt im Hintergrund weiter.';
-          soundEffects.resume();
-          triggerVibrate([40, 40]);
-          speakText('Schrittzählung fortgesetzt.');
-        } else {
-          btnToggle.innerHTML = '▶️ Zählung fortsetzen';
-          btnToggle.setAttribute('aria-label', 'Schrittzählung fortsetzen');
-          if (statusText) statusText.innerHTML = '🟡 <strong>Schrittsensor pausiert:</strong> Keine Messung.';
+    // 4. Heute zurücksetzen Button
+    const btnResetToday = document.getElementById('btn-reset-today');
+    if (btnResetToday) {
+      btnResetToday.addEventListener('click', () => {
+        if (confirm('Heutige Schritte wirklich auf 0 zurücksetzen?')) {
+          state.todaySteps = 0;
+          state.todayDurationMinutes = 0;
+          state.hourlyData = {};
+          state.lastAnnouncedStepMilestone = 0;
+          saveState();
+          updateUI();
           soundEffects.pause();
-          triggerVibrate([100]);
-          speakText('Schrittzählung pausiert.');
+          triggerVibrate([80]);
+          speakText('Heutige Schritte wurden auf 0 zurückgesetzt.');
         }
       });
     }
 
-    // 5. Einstellungen Dialog Öffnen / Schließen
+    // 5. Tracking Starten / Pausieren (beim Start abgeschaltet!)
+    const btnToggle = document.getElementById('btn-toggle-tracking');
+    if (btnToggle) {
+      btnToggle.addEventListener('click', () => {
+        state.isTracking = !state.isTracking;
+
+        if (state.isTracking) {
+          // Native Brücke informieren
+          if (window.AndroidBridge && typeof window.AndroidBridge.startNativeTracking === 'function') {
+            window.AndroidBridge.startNativeTracking();
+          }
+          soundEffects.resume();
+          triggerVibrate([50, 50]);
+          speakText('Schrittzählung gestartet. Die App zählt ab jetzt deine Schritte.');
+        } else {
+          // Native Brücke informieren
+          if (window.AndroidBridge && typeof window.AndroidBridge.stopNativeTracking === 'function') {
+            window.AndroidBridge.stopNativeTracking();
+          }
+          soundEffects.pause();
+          triggerVibrate([100]);
+          speakText('Schrittzählung angehalten.');
+        }
+
+        saveState();
+        updateUI();
+      });
+    }
+
+    // 6. Zielauswahl-Dialog (Selber wählen)
+    const goalDialog = document.getElementById('goal-dialog');
+    const btnOpenGoal = document.getElementById('btn-open-goal-modal');
+    const btnCloseGoal = document.getElementById('btn-close-goal-dialog');
+    const btnSaveGoalChoice = document.getElementById('btn-save-goal-choice');
+    const customGoalInput = document.getElementById('custom-goal-input');
+
+    if (btnOpenGoal && goalDialog) {
+      btnOpenGoal.addEventListener('click', () => {
+        soundEffects.click();
+        if (customGoalInput) customGoalInput.value = settings.dailyGoal;
+        updatePresetButtons(settings.dailyGoal);
+        goalDialog.showModal();
+        announceScreenReader('Tagesziel auswählen geöffnet');
+      });
+    }
+
+    if (btnCloseGoal && goalDialog) {
+      btnCloseGoal.addEventListener('click', () => {
+        soundEffects.click();
+        goalDialog.close();
+      });
+    }
+
+    // Klick auf Preset-Buttons (3000, 5000, 6000, 8000, 10000)
+    const presetButtons = document.querySelectorAll('.btn-preset');
+    presetButtons.forEach(pBtn => {
+      pBtn.addEventListener('click', () => {
+        soundEffects.click();
+        const chosenVal = parseInt(pBtn.getAttribute('data-goal'), 10);
+        if (customGoalInput) customGoalInput.value = chosenVal;
+        updatePresetButtons(chosenVal);
+        triggerVibrate(30);
+      });
+    });
+
+    function updatePresetButtons(activeGoal) {
+      presetButtons.forEach(b => {
+        const val = parseInt(b.getAttribute('data-goal'), 10);
+        b.classList.toggle('active-preset', val === activeGoal);
+      });
+    }
+
+    if (btnSaveGoalChoice && goalDialog) {
+      btnSaveGoalChoice.addEventListener('click', () => {
+        let chosen = 6000;
+        if (customGoalInput) {
+          chosen = parseInt(customGoalInput.value, 10) || 6000;
+        }
+        settings.dailyGoal = chosen;
+        settings.goalChosen = true;
+        saveSettings();
+        updateUI();
+        goalDialog.close();
+        soundEffects.milestone();
+        triggerVibrate([60, 60]);
+        speakText(`Dein Tagesziel wurde auf ${chosen.toLocaleString('de-DE')} Schritte festgelegt.`);
+      });
+    }
+
+    // 7. Einstellungen Dialog Öffnen / Schließen
     const settingsDialog = document.getElementById('settings-dialog');
     const btnOpenSettings = document.getElementById('btn-settings-toggle');
     const btnCloseSettings = document.getElementById('btn-close-settings');
@@ -782,7 +971,6 @@
       btnCloseSettings.addEventListener('click', () => {
         soundEffects.click();
         settingsDialog.close();
-        announceScreenReader('Einstellungen geschlossen');
       });
     }
 
@@ -799,7 +987,7 @@
       });
     }
 
-    // 6. Daten Export & Reset
+    // 8. Daten Export & Reset
     const btnExport = document.getElementById('btn-export-data');
     if (btnExport) {
       btnExport.addEventListener('click', () => {
@@ -809,7 +997,7 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `schrittzaehler_backup_${new Date().toISOString().slice(0, 10)}.json`;
+        a.download = `schrittzaehler_echte_daten_${new Date().toISOString().slice(0, 10)}.json`;
         a.click();
         URL.revokeObjectURL(url);
         speakText('Daten wurden als Datei exportiert.');
@@ -819,23 +1007,24 @@
     const btnReset = document.getElementById('btn-reset-data');
     if (btnReset) {
       btnReset.addEventListener('click', () => {
-        if (confirm('Möchtest du wirklich alle Schritte und Verläufe auf 0 zurücksetzen?')) {
+        if (confirm('Möchtest du wirklich alle Aufzeichnungen komplett löschen und auf 0 setzen?')) {
           state.todaySteps = 0;
           state.todayDurationMinutes = 0;
+          state.hourlyData = {};
+          state.history = [];
+          state.isTracking = false;
           state.lastAnnouncedStepMilestone = 0;
-          generateHistoricalData();
           saveState();
           updateUI();
           soundEffects.pause();
           triggerVibrate([200]);
-          speakText('Alle Schrittdaten wurden auf Null zurückgesetzt.');
+          speakText('Alle Aufzeichnungen wurden vollständig auf Null zurückgesetzt.');
         }
       });
     }
 
-    // 7. Tastatur-Kürzel für blinde Nutzer (Tastatursteuerung)
+    // 9. Tastatur-Kürzel für blinde Nutzer (Tastatursteuerung)
     window.addEventListener('keydown', (e) => {
-      // Nicht auslösen wenn in einem Textfeld
       if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
         return;
       }
@@ -856,11 +1045,15 @@
       } else if (key === '4' || key === 'j') {
         e.preventDefault();
         switchTab('tab-year');
+      } else if (key === 'z') {
+        e.preventDefault();
+        if (btnOpenGoal) btnOpenGoal.click();
+      } else if (key === 'p') {
+        e.preventDefault();
+        if (btnToggle) btnToggle.click();
       } else if (key === 'o') {
         e.preventDefault();
-        if (settingsDialog && !settingsDialog.open) {
-          btnOpenSettings.click();
-        }
+        if (btnOpenSettings) btnOpenSettings.click();
       }
     });
   }
@@ -895,7 +1088,7 @@
     const vibrationInput = document.getElementById('setting-vibration');
     const themeSelect = document.getElementById('setting-theme');
 
-    if (goalInput) settings.dailyGoal = parseInt(goalInput.value, 10) || 8000;
+    if (goalInput) settings.dailyGoal = parseInt(goalInput.value, 10) || 6000;
     if (weightInput) settings.weightKg = parseInt(weightInput.value, 10) || 75;
     if (stepLengthInput) settings.stepLengthCm = parseInt(stepLengthInput.value, 10) || 75;
     if (shakeInput) settings.shakeEnabled = shakeInput.checked;
@@ -909,13 +1102,16 @@
   // 13. NATIVE ANDROID BRIDGE INITIALISIERUNG
   // ==========================================
   function setupAndroidBridge() {
-    // Wenn die App in der nativen Android-App läuft, horchen wir auf Schritt-Events
-    window.onNativeStepDetected = function (totalHardwareSteps) {
-      addSteps(1);
+    window.onNativeStepDetected = function () {
+      if (state.isTracking) {
+        addSteps(1);
+      }
     };
 
     window.onNativeShakeDetected = function () {
-      readAloudCurrentStatus();
+      if (state.isTracking) {
+        readAloudCurrentStatus();
+      }
     };
   }
 
@@ -930,10 +1126,20 @@
     setupAndroidBridge();
     updateUI();
 
-    // Begrüßung für Screenreader
-    setTimeout(() => {
-      announceScreenReader('Schrittzähler Barrierefrei geladen. Drücke Taste S oder schüttele das Gerät für die aktuelle Schrittzahl.');
-    }, 400);
+    // Beim allerersten Start: Zielauswahl anbieten
+    if (!settings.goalChosen) {
+      setTimeout(() => {
+        const goalDialog = document.getElementById('goal-dialog');
+        if (goalDialog && !goalDialog.open) {
+          goalDialog.showModal();
+          speakText('Willkommen! Bitte wähle zuerst dein gewünschtes tägliches Schrittziel aus.');
+        }
+      }, 500);
+    } else {
+      setTimeout(() => {
+        announceScreenReader('Schrittzähler Barrierefrei geladen. Die Schrittzählung ist aktuell abgeschaltet. Drücke Taste P oder tippe auf Schrittzählung starten, um zu beginnen.');
+      }, 400);
+    }
   });
 
 })();
