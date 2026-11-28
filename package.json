@@ -1,6 +1,6 @@
 {
   "name": "barrierefreier-schrittzaehler-android",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Barrierefreier Schrittzähler mit TalkBack-Optimierung, Audio-Feedback und Perioden-Statistiken für blinde und sehbehinderte Menschen",
   "main": "index.js",
   "scripts": {

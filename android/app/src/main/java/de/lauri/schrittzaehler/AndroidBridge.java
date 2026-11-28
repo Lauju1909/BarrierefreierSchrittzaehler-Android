@@ -1,6 +1,7 @@
 package de.lauri.schrittzaehler;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Vibrator;
 import android.speech.tts.TextToSpeech;
@@ -40,6 +41,24 @@ public class AndroidBridge {
     @JavascriptInterface
     public void resetTodaySteps() {
         activity.runOnUiThread(() -> activity.resetStepCount());
+    }
+
+    @JavascriptInterface
+    public void setShakeEnabled(boolean enabled) {
+        activity.runOnUiThread(() -> {
+            SharedPreferences prefs = activity.getSharedPreferences("StepCounterPrefs", Context.MODE_PRIVATE);
+            prefs.edit().putBoolean(StepTrackingService.KEY_SHAKE_ENABLED, enabled).apply();
+            Intent intent = new Intent(activity, StepTrackingService.class);
+            intent.setAction(StepTrackingService.ACTION_SET_SHAKE);
+            intent.putExtra(StepTrackingService.EXTRA_SHAKE_ENABLED, enabled);
+            activity.startService(intent);
+        });
+    }
+
+    @JavascriptInterface
+    public boolean isShakeEnabled() {
+        SharedPreferences prefs = activity.getSharedPreferences("StepCounterPrefs", Context.MODE_PRIVATE);
+        return prefs.getBoolean(StepTrackingService.KEY_SHAKE_ENABLED, true);
     }
 
     @JavascriptInterface

@@ -350,6 +350,15 @@
     }
 
     // 3. Nebenmetriken (Gehzeit, Distanz, Kalorien, Tempo)
+    const shakeHintEl = document.getElementById('shake-hint-text');
+    if (shakeHintEl) {
+      if (settings.shakeEnabled) {
+        shakeHintEl.innerHTML = '💡 <strong>Tipp für Blinde:</strong> Ist die Zählung aktiv, liest ein kurzes Schütteln des Handys den aktuellen Stand laut vor!';
+      } else {
+        shakeHintEl.innerHTML = '💡 <strong>Schüttel-Geste:</strong> In den Einstellungen ausgeschaltet.';
+      }
+    }
+
     const durEl = document.getElementById('today-duration');
     if (durEl) {
       durEl.textContent = `${durationMin} Min.`;
@@ -768,6 +777,9 @@
     } catch (e) {
       console.warn('Could not load settings', e);
     }
+    if (window.AndroidBridge && typeof window.AndroidBridge.isShakeEnabled === 'function') {
+      settings.shakeEnabled = window.AndroidBridge.isShakeEnabled();
+    }
     applyTheme(settings.theme);
   }
 
@@ -776,6 +788,9 @@
       localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(settings));
     } catch (e) {
       console.warn('Could not save settings', e);
+    }
+    if (window.AndroidBridge && typeof window.AndroidBridge.setShakeEnabled === 'function') {
+      window.AndroidBridge.setShakeEnabled(settings.shakeEnabled);
     }
   }
 
@@ -987,7 +1002,8 @@
         settingsDialog.close();
         soundEffects.milestone();
         triggerVibrate([50, 50]);
-        speakText('Einstellungen erfolgreich gespeichert.');
+        const shakeStatus = settings.shakeEnabled ? 'Schütteln ist eingeschaltet.' : 'Schütteln ist ausgeschaltet.';
+        speakText('Einstellungen erfolgreich gespeichert. ' + shakeStatus);
       });
     }
 

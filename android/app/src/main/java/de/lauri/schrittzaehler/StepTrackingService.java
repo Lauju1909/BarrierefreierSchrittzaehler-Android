@@ -28,12 +28,15 @@ public class StepTrackingService extends Service implements SensorEventListener,
     public static final int NOTIFICATION_ID = 1001;
     public static final String ACTION_STEP_UPDATE = "de.lauri.schrittzaehler.STEP_UPDATE";
     public static final String ACTION_RESET_STEPS = "de.lauri.schrittzaehler.RESET_STEPS";
+    public static final String ACTION_SET_SHAKE = "de.lauri.schrittzaehler.SET_SHAKE";
     public static final String EXTRA_STEPS = "extra_steps";
+    public static final String EXTRA_SHAKE_ENABLED = "extra_shake_enabled";
 
     private static final String PREFS_NAME = "StepCounterPrefs";
     private static final String KEY_TODAY_DATE = "today_date";
     private static final String KEY_TODAY_STEPS = "today_steps";
     private static final String KEY_INITIAL_HARDWARE_STEPS = "initial_hardware_steps";
+    public static final String KEY_SHAKE_ENABLED = "shake_enabled";
 
     private SensorManager sensorManager;
     private Sensor stepCounterSensor;
@@ -51,6 +54,7 @@ public class StepTrackingService extends Service implements SensorEventListener,
     private Vibrator vibrator;
 
     // Schüttel-Erkennung
+    private boolean isShakeListenerRegistered = false;
     private long lastShakeTimestamp = 0;
     private float lastX = 0, lastY = 0, lastZ = 0;
 
@@ -79,9 +83,9 @@ public class StepTrackingService extends Service implements SensorEventListener,
                 sensorManager.registerListener(this, stepDetectorSensor, SensorManager.SENSOR_DELAY_UI);
             }
 
-            if (accelerometerSensor != null) {
-                sensorManager.registerListener(this, accelerometerSensor, SensorManager.SENSOR_DELAY_GAME);
-            }
+            // Schüttelsensor nur registrieren, wenn in Einstellungen aktiviert
+            boolean shakeEnabled = prefs.getBoolean(KEY_SHAKE_ENABLED, true);
+            updateShakeSensorRegistration(shakeEnabled);
         }
 
         createNotificationChannel();
@@ -93,7 +97,6 @@ public class StepTrackingService extends Service implements SensorEventListener,
         String savedDate = prefs.getString(KEY_TODAY_DATE, "");
 
         if (!today.equals(savedDate)) {
-            // Neuer Tag -> Zähler strikt auf 0
             currentDateStr = today;
             todaySteps = 0;
             initialHardwareSteps = -1;
@@ -112,13 +115,30 @@ public class StepTrackingService extends Service implements SensorEventListener,
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_RESET_STEPS.equals(intent.getAction())) {
-            resetStepsToZero();
+        if (intent != null) {
+            if (ACTION_RESET_STEPS.equals(intent.getAction())) {
+                resetStepsToZero();
+            } else if (ACTION_SET_SHAKE.equals(intent.getAction())) {
+                boolean enabled = intent.getBooleanExtra(EXTRA_SHAKE_ENABLED, true);
+                prefs.edit().putBoolean(KEY_SHAKE_ENABLED, enabled).apply();
+                updateShakeSensorRegistration(enabled);
+            }
         } else {
             checkDateRollover();
             updateNotification();
         }
         return START_STICKY;
+    }
+
+    public void updateShakeSensorRegistration(boolean enabled) {
+        if (sensorManager == null || accelerometerSensor == null) return;
+        if (enabled && !isShakeListenerRegistered) {
+            sensorManager.registerListener(this, accelerometerSensor, SensorManager.SENSOR_DELAY_GAME);
+            isShakeListenerRegistered = true;
+        } else if (!enabled && isShakeListenerRegistered) {
+            sensorManager.unregisterListener(this, accelerometerSensor);
+            isShakeListenerRegistered = false;
+        }
     }
 
     public void resetStepsToZero() {
@@ -144,7 +164,6 @@ public class StepTrackingService extends Service implements SensorEventListener,
             int totalStepsFromReboot = (int) event.values[0];
             lastHardwareSensorValue = totalStepsFromReboot;
 
-            // Erste Messung: Basislinie auf aktuellen Sensorstand setzen -> genau 0 Schritte!
             if (initialHardwareSteps == -1 || totalStepsFromReboot < initialHardwareSteps) {
                 initialHardwareSteps = totalStepsFromReboot;
                 prefs.edit().putInt(KEY_INITIAL_HARDWARE_STEPS, initialHardwareSteps).apply();
@@ -158,9 +177,12 @@ public class StepTrackingService extends Service implements SensorEventListener,
             todaySteps++;
             saveAndNotify();
         }
-        // 3. Schüttel-Erkennung für Sprachansage
+        // 3. Schüttel-Erkennung für Sprachansage (nur wenn aktiviert)
         else if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-            detectShake(event);
+            boolean shakeEnabled = prefs.getBoolean(KEY_SHAKE_ENABLED, true);
+            if (shakeEnabled) {
+                detectShake(event);
+            }
         }
     }
 
