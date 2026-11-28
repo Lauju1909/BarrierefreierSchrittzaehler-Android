@@ -38,6 +38,11 @@ public class AndroidBridge {
     }
 
     @JavascriptInterface
+    public void resetTodaySteps() {
+        activity.runOnUiThread(() -> activity.resetStepCount());
+    }
+
+    @JavascriptInterface
     public boolean isTrackingServiceRunning() {
         return activity.isServiceRunning();
     }

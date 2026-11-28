@@ -1,7 +1,10 @@
 package de.lauri.schrittzaehler;
 
 import android.Manifest;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -15,6 +18,20 @@ public class MainActivity extends BridgeActivity {
     private static final int PERMISSION_REQUEST_CODE = 2001;
     private boolean isServiceRunningState = false;
 
+    private final BroadcastReceiver stepUpdateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent != null && StepTrackingService.ACTION_STEP_UPDATE.equals(intent.getAction())) {
+                int steps = intent.getIntExtra(StepTrackingService.EXTRA_STEPS, 0);
+                WebView webView = getBridge().getWebView();
+                if (webView != null) {
+                    webView.post(() -> webView.evaluateJavascript(
+                            "if (window.onNativeStepUpdate) window.onNativeStepUpdate(" + steps + ");", null));
+                }
+            }
+        }
+    };
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -27,6 +44,14 @@ public class MainActivity extends BridgeActivity {
 
         // Berechtigungen prüfen, aber Dienst NICHT automatisch starten (beim Start abgeschaltet!)
         checkAndRequestPermissions();
+
+        // BroadcastReceiver für Live-Schritt-Aktualisierungen registrieren
+        IntentFilter filter = new IntentFilter(StepTrackingService.ACTION_STEP_UPDATE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(stepUpdateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(stepUpdateReceiver, filter);
+        }
     }
 
     private void checkAndRequestPermissions() {
@@ -73,13 +98,21 @@ public class MainActivity extends BridgeActivity {
         isServiceRunningState = false;
     }
 
+    public void resetStepCount() {
+        Intent serviceIntent = new Intent(this, StepTrackingService.class);
+        serviceIntent.setAction(StepTrackingService.ACTION_RESET_STEPS);
+        startService(serviceIntent);
+    }
+
     public boolean isServiceRunning() {
         return isServiceRunningState;
     }
 
     @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        // Berechtigungen erteilt, Dienst bleibt trotzdem erst mal abgeschaltet bis der Nutzer startet
+    public void onDestroy() {
+        try {
+            unregisterReceiver(stepUpdateReceiver);
+        } catch (Exception ignored) {}
+        super.onDestroy();
     }
 }

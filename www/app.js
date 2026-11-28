@@ -781,6 +781,7 @@
 
   function loadState() {
     try {
+      localStorage.removeItem('barrierefrei_schrittzaehler_state_v1');
       const saved = localStorage.getItem(STORAGE_KEY_STATE);
       if (saved) {
         state = Object.assign(state, JSON.parse(saved));
@@ -790,7 +791,7 @@
     }
 
     // Sicherstellen, dass keine alten Mock-Werte (wie 6250) vorhanden sind
-    if (!state.realDataVersion || state.realDataVersion < 2) {
+    if (!state.realDataVersion || state.realDataVersion < 2 || state.todaySteps === 6250) {
       state.realDataVersion = 2;
       state.todaySteps = 0;
       state.todayDurationMinutes = 0;
@@ -850,6 +851,9 @@
     if (btnResetToday) {
       btnResetToday.addEventListener('click', () => {
         if (confirm('Heutige Schritte wirklich auf 0 zurücksetzen?')) {
+          if (window.AndroidBridge && typeof window.AndroidBridge.resetTodaySteps === 'function') {
+            window.AndroidBridge.resetTodaySteps();
+          }
           state.todaySteps = 0;
           state.todayDurationMinutes = 0;
           state.hourlyData = {};
@@ -1102,6 +1106,20 @@
   // 13. NATIVE ANDROID BRIDGE INITIALISIERUNG
   // ==========================================
   function setupAndroidBridge() {
+    // Schrittaktualisierung vom nativen Hintergrunddienst empfangen
+    window.onNativeStepUpdate = function (hardwareSteps) {
+      if (state.isTracking) {
+        const diff = hardwareSteps - state.todaySteps;
+        if (diff > 0 && diff < 500) {
+          addSteps(diff);
+        } else if (diff !== 0) {
+          state.todaySteps = Math.max(0, hardwareSteps);
+          saveState();
+          updateUI();
+        }
+      }
+    };
+
     window.onNativeStepDetected = function () {
       if (state.isTracking) {
         addSteps(1);

@@ -26,6 +26,10 @@ public class StepTrackingService extends Service implements SensorEventListener,
 
     public static final String CHANNEL_ID = "step_counter_service_channel";
     public static final int NOTIFICATION_ID = 1001;
+    public static final String ACTION_STEP_UPDATE = "de.lauri.schrittzaehler.STEP_UPDATE";
+    public static final String ACTION_RESET_STEPS = "de.lauri.schrittzaehler.RESET_STEPS";
+    public static final String EXTRA_STEPS = "extra_steps";
+
     private static final String PREFS_NAME = "StepCounterPrefs";
     private static final String KEY_TODAY_DATE = "today_date";
     private static final String KEY_TODAY_STEPS = "today_steps";
@@ -39,6 +43,7 @@ public class StepTrackingService extends Service implements SensorEventListener,
     private SharedPreferences prefs;
     private int todaySteps = 0;
     private int initialHardwareSteps = -1;
+    private int lastHardwareSensorValue = -1;
     private String currentDateStr = "";
 
     private TextToSpeech tts;
@@ -59,7 +64,7 @@ public class StepTrackingService extends Service implements SensorEventListener,
         // TTS initialisieren
         tts = new TextToSpeech(this, this);
 
-        // Datum und Schritte laden
+        // Datum und Schritte prüfen
         checkDateRollover();
 
         // Sensoren registrieren
@@ -88,7 +93,7 @@ public class StepTrackingService extends Service implements SensorEventListener,
         String savedDate = prefs.getString(KEY_TODAY_DATE, "");
 
         if (!today.equals(savedDate)) {
-            // Neuer Tag -> Zähler zurücksetzen
+            // Neuer Tag -> Zähler strikt auf 0
             currentDateStr = today;
             todaySteps = 0;
             initialHardwareSteps = -1;
@@ -107,25 +112,45 @@ public class StepTrackingService extends Service implements SensorEventListener,
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        checkDateRollover();
-        updateNotification();
+        if (intent != null && ACTION_RESET_STEPS.equals(intent.getAction())) {
+            resetStepsToZero();
+        } else {
+            checkDateRollover();
+            updateNotification();
+        }
         return START_STICKY;
+    }
+
+    public void resetStepsToZero() {
+        todaySteps = 0;
+        if (lastHardwareSensorValue > 0) {
+            initialHardwareSteps = lastHardwareSensorValue;
+        } else {
+            initialHardwareSteps = -1;
+        }
+        prefs.edit()
+                .putInt(KEY_TODAY_STEPS, 0)
+                .putInt(KEY_INITIAL_HARDWARE_STEPS, initialHardwareSteps)
+                .apply();
+        saveAndNotify();
     }
 
     @Override
     public void onSensorChanged(SensorEvent event) {
         checkDateRollover();
 
-        // 1. Hardware Step Counter Sensor
+        // 1. Hardware Step Counter Sensor (akkusparend)
         if (event.sensor.getType() == Sensor.TYPE_STEP_COUNTER) {
             int totalStepsFromReboot = (int) event.values[0];
+            lastHardwareSensorValue = totalStepsFromReboot;
 
+            // Erste Messung: Basislinie auf aktuellen Sensorstand setzen -> genau 0 Schritte!
             if (initialHardwareSteps == -1 || totalStepsFromReboot < initialHardwareSteps) {
-                initialHardwareSteps = totalStepsFromReboot - todaySteps;
+                initialHardwareSteps = totalStepsFromReboot;
                 prefs.edit().putInt(KEY_INITIAL_HARDWARE_STEPS, initialHardwareSteps).apply();
             }
 
-            todaySteps = Math.max(todaySteps, totalStepsFromReboot - initialHardwareSteps);
+            todaySteps = Math.max(0, totalStepsFromReboot - initialHardwareSteps);
             saveAndNotify();
         }
         // 2. Fallback: Step Detector
@@ -141,7 +166,7 @@ public class StepTrackingService extends Service implements SensorEventListener,
 
     private void detectShake(SensorEvent event) {
         long now = System.currentTimeMillis();
-        if (now - lastShakeTimestamp < 3000) return; // 3 Sek. Cooldown
+        if (now - lastShakeTimestamp < 3000) return;
 
         float x = event.values[0];
         float y = event.values[1];
@@ -178,6 +203,12 @@ public class StepTrackingService extends Service implements SensorEventListener,
     private void saveAndNotify() {
         prefs.edit().putInt(KEY_TODAY_STEPS, todaySteps).apply();
         updateNotification();
+
+        // Broadcast an MainActivity / WebView senden
+        Intent broadcast = new Intent(ACTION_STEP_UPDATE);
+        broadcast.putExtra(EXTRA_STEPS, todaySteps);
+        broadcast.setPackage(getPackageName());
+        sendBroadcast(broadcast);
     }
 
     private void createNotificationChannel() {
@@ -204,7 +235,7 @@ public class StepTrackingService extends Service implements SensorEventListener,
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("Schrittzähler Barrierefrei")
-                .setContentText("Heute: " + todaySteps + " Schritte gelaufen")
+                .setContentText("Heute: " + todaySteps + " Schritte")
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentIntent(pendingIntent)
                 .setOngoing(true)
