@@ -65,7 +65,17 @@ Builds:
     gradle:
       - assembleRelease
 
+  - versionName: '1.0.4'
+    versionCode: 4
+    commit: v1.0.4
+    subdir: android
+    init:
+      - npm ci
+      - npx cap sync android
+    gradle:
+      - assembleRelease
+
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: '1.0.3'
-CurrentVersionCode: 3
+CurrentVersion: '1.0.4'
+CurrentVersionCode: 4
