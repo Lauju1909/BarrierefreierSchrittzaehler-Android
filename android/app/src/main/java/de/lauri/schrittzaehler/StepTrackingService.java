@@ -1,5 +1,6 @@
 package de.lauri.schrittzaehler;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -8,35 +9,49 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.speech.tts.TextToSpeech;
+import android.util.Log;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.ServiceCompat;
+import androidx.core.content.ContextCompat;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
 public class StepTrackingService extends Service implements SensorEventListener, TextToSpeech.OnInitListener {
 
+    private static final String TAG = "StepTrackingService";
+
     public static final String CHANNEL_ID = "step_counter_service_channel";
     public static final int NOTIFICATION_ID = 1001;
     public static final String ACTION_STEP_UPDATE = "de.lauri.schrittzaehler.STEP_UPDATE";
+    public static final String ACTION_SHAKE_DETECTED = "de.lauri.schrittzaehler.SHAKE_DETECTED";
     public static final String ACTION_RESET_STEPS = "de.lauri.schrittzaehler.RESET_STEPS";
     public static final String ACTION_SET_SHAKE = "de.lauri.schrittzaehler.SET_SHAKE";
     public static final String EXTRA_STEPS = "extra_steps";
     public static final String EXTRA_SHAKE_ENABLED = "extra_shake_enabled";
 
-    private static final String PREFS_NAME = "StepCounterPrefs";
-    private static final String KEY_TODAY_DATE = "today_date";
-    private static final String KEY_TODAY_STEPS = "today_steps";
-    private static final String KEY_INITIAL_HARDWARE_STEPS = "initial_hardware_steps";
+    public static final String PREFS_NAME = "StepCounterPrefs";
+    public static final String KEY_TODAY_DATE = "today_date";
+    public static final String KEY_TODAY_STEPS = "today_steps";
+    public static final String KEY_TRACKING_ENABLED = "tracking_enabled";
     public static final String KEY_SHAKE_ENABLED = "shake_enabled";
+    public static final String KEY_VIBRATION_ENABLED = "vibration_enabled";
+
+    public static volatile boolean isRunning = false;
+    public static volatile boolean isActivityInForeground = false;
 
     private SensorManager sensorManager;
     private Sensor stepCounterSensor;
@@ -45,31 +60,110 @@ public class StepTrackingService extends Service implements SensorEventListener,
 
     private SharedPreferences prefs;
     private int todaySteps = 0;
-    private int initialHardwareSteps = -1;
     private int lastHardwareSensorValue = -1;
     private String currentDateStr = "";
 
     private TextToSpeech tts;
     private boolean ttsReady = false;
-    private Vibrator vibrator;
 
     // Schüttel-Erkennung
     private boolean isShakeListenerRegistered = false;
     private long lastShakeTimestamp = 0;
-    private float lastX = 0, lastY = 0, lastZ = 0;
+    private boolean hasLastAccel = false;
+    private float lastX = 0f, lastY = 0f, lastZ = 0f;
+
+    public static String getTodayDateString() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+    }
+
+    /**
+     * Berechnet den Schrittzuwachs aus dem kumulativen Hardware-Step-Counter.
+     * Bei erster Messung (lastSensorValue < 0) wird 0 geliefert, sodass gespeicherte
+     * Tagesschritte über Pausen und Geräteneustarts hinweg erhalten bleiben.
+     */
+    static int computeStepDelta(int currentSensorValue, int lastSensorValue) {
+        if (currentSensorValue < 0) {
+            return 0;
+        }
+        if (lastSensorValue < 0) {
+            return 0;
+        }
+        if (currentSensorValue < lastSensorValue) {
+            // Sensor wurde z.B. nach Reboot zurückgesetzt
+            return currentSensorValue;
+        }
+        return currentSensorValue - lastSensorValue;
+    }
+
+    static boolean isShakeTrigger(float deltaX, float deltaY, float deltaZ) {
+        return (deltaX > 16f && deltaY > 16f) || (deltaX > 22f || deltaY > 22f || deltaZ > 22f);
+    }
+
+    @SuppressWarnings("deprecation")
+    public static void vibrateOneShot(Context context, long durationMs) {
+        if (context == null || durationMs <= 0) return;
+        long safeDuration = Math.min(durationMs, 2000L);
+        try {
+            Vibrator vibrator;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager manager = (VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                vibrator = (manager != null) ? manager.getDefaultVibrator() : null;
+            } else {
+                vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vibrator == null || !vibrator.hasVibrator()) return;
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(safeDuration, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                vibrator.vibrate(safeDuration);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Vibration failed", e);
+        }
+    }
 
     @Override
     public void onCreate() {
         super.onCreate();
         prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
 
-        // TTS initialisieren
-        tts = new TextToSpeech(this, this);
+        // Android 14+ (API 34+) erfordert ACTIVITY_RECOGNITION für FOREGROUND_SERVICE_HEALTH
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            boolean hasActivityPerm = ContextCompat.checkSelfPermission(
+                    this, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED;
+            if (!hasActivityPerm) {
+                Log.w(TAG, "ACTIVITY_RECOGNITION missing on API 34+, stopping service safely.");
+                isRunning = false;
+                stopSelf();
+                return;
+            }
+        }
 
         // Datum und Schritte prüfen
         checkDateRollover();
+        lastHardwareSensorValue = -1;
+        hasLastAccel = false;
+
+        createNotificationChannel();
+        try {
+            int fgsType = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+                    ? ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
+                    : 0;
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), fgsType);
+        } catch (SecurityException | IllegalStateException e) {
+            Log.e(TAG, "Failed to start foreground health service", e);
+            isRunning = false;
+            stopSelf();
+            return;
+        }
+
+        isRunning = true;
+        prefs.edit().putBoolean(KEY_TRACKING_ENABLED, true).apply();
+
+        // TTS initialisieren
+        tts = new TextToSpeech(this, this);
 
         // Sensoren registrieren
         if (sensorManager != null) {
@@ -87,34 +181,33 @@ public class StepTrackingService extends Service implements SensorEventListener,
             boolean shakeEnabled = prefs.getBoolean(KEY_SHAKE_ENABLED, true);
             updateShakeSensorRegistration(shakeEnabled);
         }
-
-        createNotificationChannel();
-        startForeground(NOTIFICATION_ID, buildNotification());
     }
 
     private void checkDateRollover() {
-        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(new Date());
+        String today = getTodayDateString();
         String savedDate = prefs.getString(KEY_TODAY_DATE, "");
 
         if (!today.equals(savedDate)) {
             currentDateStr = today;
             todaySteps = 0;
-            initialHardwareSteps = -1;
+            lastHardwareSensorValue = -1;
 
             prefs.edit()
                     .putString(KEY_TODAY_DATE, today)
                     .putInt(KEY_TODAY_STEPS, 0)
-                    .putInt(KEY_INITIAL_HARDWARE_STEPS, -1)
                     .apply();
         } else {
             currentDateStr = savedDate;
             todaySteps = prefs.getInt(KEY_TODAY_STEPS, 0);
-            initialHardwareSteps = prefs.getInt(KEY_INITIAL_HARDWARE_STEPS, -1);
         }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!isRunning) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (intent != null) {
             if (ACTION_RESET_STEPS.equals(intent.getAction())) {
                 resetStepsToZero();
@@ -122,6 +215,9 @@ public class StepTrackingService extends Service implements SensorEventListener,
                 boolean enabled = intent.getBooleanExtra(EXTRA_SHAKE_ENABLED, true);
                 prefs.edit().putBoolean(KEY_SHAKE_ENABLED, enabled).apply();
                 updateShakeSensorRegistration(enabled);
+            } else {
+                checkDateRollover();
+                updateNotification();
             }
         } else {
             checkDateRollover();
@@ -133,44 +229,44 @@ public class StepTrackingService extends Service implements SensorEventListener,
     public void updateShakeSensorRegistration(boolean enabled) {
         if (sensorManager == null || accelerometerSensor == null) return;
         if (enabled && !isShakeListenerRegistered) {
-            sensorManager.registerListener(this, accelerometerSensor, SensorManager.SENSOR_DELAY_GAME);
+            hasLastAccel = false;
+            sensorManager.registerListener(this, accelerometerSensor, SensorManager.SENSOR_DELAY_NORMAL);
             isShakeListenerRegistered = true;
         } else if (!enabled && isShakeListenerRegistered) {
             sensorManager.unregisterListener(this, accelerometerSensor);
             isShakeListenerRegistered = false;
+            hasLastAccel = false;
         }
     }
 
     public void resetStepsToZero() {
         todaySteps = 0;
-        if (lastHardwareSensorValue > 0) {
-            initialHardwareSteps = lastHardwareSensorValue;
-        } else {
-            initialHardwareSteps = -1;
-        }
+        lastHardwareSensorValue = -1;
         prefs.edit()
+                .putString(KEY_TODAY_DATE, getTodayDateString())
                 .putInt(KEY_TODAY_STEPS, 0)
-                .putInt(KEY_INITIAL_HARDWARE_STEPS, initialHardwareSteps)
                 .apply();
         saveAndNotify();
     }
 
     @Override
     public void onSensorChanged(SensorEvent event) {
+        if (event == null || event.sensor == null || event.values == null || event.values.length == 0) {
+            return;
+        }
+
         checkDateRollover();
 
         // 1. Hardware Step Counter Sensor (akkusparend)
         if (event.sensor.getType() == Sensor.TYPE_STEP_COUNTER) {
             int totalStepsFromReboot = (int) event.values[0];
+            int delta = computeStepDelta(totalStepsFromReboot, lastHardwareSensorValue);
             lastHardwareSensorValue = totalStepsFromReboot;
 
-            if (initialHardwareSteps == -1 || totalStepsFromReboot < initialHardwareSteps) {
-                initialHardwareSteps = totalStepsFromReboot;
-                prefs.edit().putInt(KEY_INITIAL_HARDWARE_STEPS, initialHardwareSteps).apply();
+            if (delta > 0) {
+                todaySteps += delta;
+                saveAndNotify();
             }
-
-            todaySteps = Math.max(0, totalStepsFromReboot - initialHardwareSteps);
-            saveAndNotify();
         }
         // 2. Fallback: Step Detector
         else if (event.sensor.getType() == Sensor.TYPE_STEP_DETECTOR) {
@@ -178,39 +274,63 @@ public class StepTrackingService extends Service implements SensorEventListener,
             saveAndNotify();
         }
         // 3. Schüttel-Erkennung für Sprachansage (nur wenn aktiviert)
-        else if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-            boolean shakeEnabled = prefs.getBoolean(KEY_SHAKE_ENABLED, true);
-            if (shakeEnabled) {
+        else if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER && event.values.length >= 3) {
+            if (prefs.getBoolean(KEY_SHAKE_ENABLED, true)) {
                 detectShake(event);
             }
         }
     }
 
     private void detectShake(SensorEvent event) {
-        long now = System.currentTimeMillis();
-        if (now - lastShakeTimestamp < 3000) return;
+        if (!prefs.getBoolean(KEY_SHAKE_ENABLED, true)) {
+            return;
+        }
 
         float x = event.values[0];
         float y = event.values[1];
         float z = event.values[2];
 
+        if (!hasLastAccel) {
+            lastX = x;
+            lastY = y;
+            lastZ = z;
+            hasLastAccel = true;
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        if (now - lastShakeTimestamp < 3000) {
+            lastX = x;
+            lastY = y;
+            lastZ = z;
+            return;
+        }
+
         float deltaX = Math.abs(x - lastX);
         float deltaY = Math.abs(y - lastY);
         float deltaZ = Math.abs(z - lastZ);
 
-        if ((deltaX > 16 && deltaY > 16) || (deltaX > 22 || deltaY > 22 || deltaZ > 22)) {
-            lastShakeTimestamp = now;
-            onShakeDetected();
-        }
-
         lastX = x;
         lastY = y;
         lastZ = z;
+
+        if (isShakeTrigger(deltaX, deltaY, deltaZ)) {
+            lastShakeTimestamp = now;
+            onShakeDetected();
+        }
     }
 
     private void onShakeDetected() {
-        if (vibrator != null) {
-            vibrator.vibrate(80);
+        if (isActivityInForeground) {
+            // App ist sichtbar -> WebView liest die vollständige Zusammenfassung vor (keine Doppelansage)
+            Intent broadcast = new Intent(ACTION_SHAKE_DETECTED);
+            broadcast.setPackage(getPackageName());
+            sendBroadcast(broadcast);
+            return;
+        }
+
+        if (prefs.getBoolean(KEY_VIBRATION_ENABLED, true)) {
+            vibrateOneShot(this, 80);
         }
         announceStepsSpeech();
     }
@@ -223,7 +343,10 @@ public class StepTrackingService extends Service implements SensorEventListener,
     }
 
     private void saveAndNotify() {
-        prefs.edit().putInt(KEY_TODAY_STEPS, todaySteps).apply();
+        prefs.edit()
+                .putString(KEY_TODAY_DATE, currentDateStr.isEmpty() ? getTodayDateString() : currentDateStr)
+                .putInt(KEY_TODAY_STEPS, todaySteps)
+                .apply();
         updateNotification();
 
         // Broadcast an MainActivity / WebView senden
@@ -279,18 +402,25 @@ public class StepTrackingService extends Service implements SensorEventListener,
     public void onInit(int status) {
         if (status == TextToSpeech.SUCCESS && tts != null) {
             int result = tts.setLanguage(Locale.GERMAN);
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                result = tts.setLanguage(Locale.getDefault());
+            }
             ttsReady = (result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED);
         }
     }
 
     @Override
     public void onDestroy() {
+        isRunning = false;
+        isShakeListenerRegistered = false;
+        hasLastAccel = false;
         if (sensorManager != null) {
             sensorManager.unregisterListener(this);
         }
         if (tts != null) {
             tts.stop();
             tts.shutdown();
+            tts = null;
         }
         super.onDestroy();
     }

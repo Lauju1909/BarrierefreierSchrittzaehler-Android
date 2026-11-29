@@ -14,6 +14,22 @@
   const STORAGE_KEY_STATE = 'barrierefrei_schrittzaehler_state_v2';
   const STORAGE_KEY_SETTINGS = 'barrierefrei_schrittzaehler_settings_v2';
 
+  // ==========================================
+  // 0. HILFSFUNKTIONEN (Lokales Datum & Validierung)
+  // ==========================================
+  function getLocalDateString(date = new Date()) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  function clampNumber(value, min, max, fallback) {
+    const parsed = parseInt(value, 10);
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.min(max, Math.max(min, parsed));
+  }
+
   // Standard-Einstellungen
   let settings = {
     dailyGoal: 6000,          // Standardziel (vom Nutzer frei wählbar)
@@ -34,7 +50,7 @@
     isTracking: false,        // Beim Start erst mal abgeschaltet!
     todaySteps: 0,            // Echte Daten: Start bei 0 Schritten!
     todayDurationMinutes: 0,  // Start bei 0 Minuten
-    currentDate: new Date().toISOString().slice(0, 10),
+    currentDate: getLocalDateString(),
     hourlyData: {},           // Echte stündliche Erfassung (nur bei Schritten)
     history: [],              // Echte Tagesaufzeichnungen vergangener Tage
     lastAnnouncedStepMilestone: 0
@@ -54,7 +70,10 @@
       }
     }
     if (audioCtx && audioCtx.state === 'suspended') {
-      audioCtx.resume();
+      const resumePromise = audioCtx.resume();
+      if (resumePromise && typeof resumePromise.catch === 'function') {
+        resumePromise.catch(() => {});
+      }
     }
   }
 
@@ -112,7 +131,12 @@
   function triggerVibrate(pattern) {
     if (!settings.vibrationEnabled) return;
     try {
-      if ('vibrate' in navigator) {
+      if (window.AndroidBridge && typeof window.AndroidBridge.vibrate === 'function') {
+        const duration = Array.isArray(pattern) ? (pattern[0] || 50) : Number(pattern) || 50;
+        window.AndroidBridge.vibrate(duration);
+        return;
+      }
+      if ('vibrate' in navigator && typeof navigator.vibrate === 'function') {
         navigator.vibrate(pattern);
       }
     } catch (e) {
@@ -171,8 +195,8 @@
     const goal = settings.dailyGoal;
     const distanceKm = calculateDistanceKm(steps);
     const calories = calculateCalories(steps);
-    const durationMin = state.todayDurationMinutes;
-    const percent = Math.min(100, Math.round((steps / goal) * 100));
+    const durationMin = Math.round(state.todayDurationMinutes);
+    const percent = goal > 0 ? Math.min(100, Math.round((steps / goal) * 100)) : 0;
 
     let speech = "";
     if (!state.isTracking) {
@@ -184,10 +208,10 @@
       `${calories} verbrannten Kalorien und ${durationMin} Minuten aktiver Gehzeit. ` +
       `Dein gewähltes Tagesziel liegt bei ${goal.toLocaleString('de-DE')} Schritten (bisher zu ${percent} Prozent erreicht). `;
 
-    if (steps >= goal) {
+    if (goal > 0 && steps >= goal) {
       speech += `Großartig! Du hast dein Tagesziel bereits erreicht!`;
     } else {
-      const remaining = goal - steps;
+      const remaining = Math.max(0, goal - steps);
       speech += `Noch ${remaining.toLocaleString('de-DE')} Schritte bis zum Ziel.`;
     }
 
@@ -214,6 +238,11 @@
   let lastX = null, lastY = null, lastZ = null;
 
   function initShakeDetection() {
+    // Auf nativem Android übernimmt StepTrackingService die Schüttel-Erkennung,
+    // um doppelte Sprachausgaben zu vermeiden.
+    if (window.AndroidBridge && typeof window.AndroidBridge.isNativeAndroid === 'function') {
+      return;
+    }
     if (window.DeviceMotionEvent) {
       window.addEventListener('devicemotion', handleMotion, false);
     }
@@ -249,7 +278,7 @@
   // 7. ECHTE DATENVERWALTUNG & TAGESWECHSEL (Keine Mock-Daten!)
   // ==========================================
   function checkDateRollover() {
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getLocalDateString();
     if (state.currentDate && state.currentDate !== todayStr) {
       // Datum hat gewechselt: alten Tag in der echten Historie archivieren
       if (state.todaySteps > 0 || state.todayDurationMinutes > 0) {
@@ -283,7 +312,7 @@
     const goal = settings.dailyGoal;
     const distanceKm = calculateDistanceKm(steps);
     const calories = calculateCalories(steps);
-    const durationMin = state.todayDurationMinutes;
+    const durationMin = Math.round(state.todayDurationMinutes);
     const percent = goal > 0 ? Math.min(100, Math.round((steps / goal) * 100)) : 0;
     const remaining = Math.max(0, goal - steps);
 
@@ -317,10 +346,14 @@
       progressFill.style.width = `${percent}%`;
     }
 
-    // Button Label für Zielwahl
+    // Button Label & aria-label für Zielwahl
     const goalBtnLabel = document.getElementById('goal-btn-label');
     if (goalBtnLabel) {
       goalBtnLabel.textContent = `${goal.toLocaleString('de-DE')} Schritte`;
+    }
+    const btnOpenGoal = document.getElementById('btn-open-goal-modal');
+    if (btnOpenGoal) {
+      btnOpenGoal.setAttribute('aria-label', `Tagesziel selbst auswählen oder ändern. Aktuell: ${goal.toLocaleString('de-DE')} Schritte`);
     }
 
     // 2. Status & Start/Stopp-Button
@@ -331,6 +364,7 @@
       if (btnToggle) {
         btnToggle.innerHTML = '⏸️ Schrittzählung pausieren';
         btnToggle.setAttribute('aria-label', 'Schrittzählung pausieren');
+        btnToggle.setAttribute('aria-pressed', 'true');
         btnToggle.classList.add('is-active');
       }
       if (statusTextEl) {
@@ -341,6 +375,7 @@
       if (btnToggle) {
         btnToggle.innerHTML = '▶️ Schrittzählung starten';
         btnToggle.setAttribute('aria-label', 'Schrittzählung jetzt starten');
+        btnToggle.setAttribute('aria-pressed', 'false');
         btnToggle.classList.remove('is-active');
       }
       if (statusTextEl) {
@@ -362,27 +397,41 @@
     const durEl = document.getElementById('today-duration');
     if (durEl) {
       durEl.textContent = `${durationMin} Min.`;
-      durEl.closest('.sub-card').setAttribute('aria-label', `Aktive Gehzeit heute: ${durationMin} Minuten`);
+      const card = durEl.closest('.sub-card');
+      if (card) card.setAttribute('aria-label', `Aktive Gehzeit heute: ${durationMin} Minuten`);
     }
 
     const distEl = document.getElementById('today-distance');
+    const distSubEl = document.getElementById('today-distance-sub');
     if (distEl) {
       const distStr = `${distanceKm.toFixed(2).replace('.', ',')} km`;
       distEl.textContent = distStr;
-      distEl.closest('.sub-card').setAttribute('aria-label', `Zurückgelegte Distanz heute: ${distStr}`);
+      const card = distEl.closest('.sub-card');
+      if (card) card.setAttribute('aria-label', `Zurückgelegte Distanz heute: ${distStr}`);
+    }
+    if (distSubEl) {
+      distSubEl.textContent = `${steps.toLocaleString('de-DE')} Schritte`;
     }
 
     const calEl = document.getElementById('today-calories');
     if (calEl) {
       calEl.textContent = `${calories} kcal`;
-      calEl.closest('.sub-card').setAttribute('aria-label', `Verbrannte Kalorien heute: ${calories} Kilokalorien`);
+      const card = calEl.closest('.sub-card');
+      if (card) card.setAttribute('aria-label', `Verbrannte Kalorien heute: ${calories} Kilokalorien`);
     }
 
     const paceEl = document.getElementById('today-pace');
+    const paceSubEl = document.getElementById('today-pace-sub');
     if (paceEl) {
-      const paceVal = durationMin > 0 ? Math.round(steps / durationMin) : 0;
+      const paceVal = state.todayDurationMinutes >= 0.5
+        ? Math.round(steps / state.todayDurationMinutes)
+        : 0;
       paceEl.textContent = `${paceVal} /min`;
-      paceEl.closest('.sub-card').setAttribute('aria-label', `Gehtempo: ${paceVal} Schritte pro Minute`);
+      const card = paceEl.closest('.sub-card');
+      if (card) card.setAttribute('aria-label', `Gehtempo: ${paceVal} Schritte pro Minute`);
+      if (paceSubEl) {
+        paceSubEl.textContent = paceVal > 0 ? 'Schritte pro Minute' : 'Noch keine Bewegung';
+      }
     }
 
     // 4. Tabellen mit ECHTEN Daten rendern
@@ -397,7 +446,7 @@
     if (!tbody) return;
     tbody.innerHTML = '';
 
-    const entries = Object.entries(state.hourlyData);
+    const entries = Object.entries(state.hourlyData).sort((a, b) => a[0].localeCompare(b[0]));
     if (entries.length === 0) {
       tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding: 1.2rem; color: var(--text-muted);">Noch keine Schritte heute aufgezeichnet. Starte die Zählung und bewege dich!</td></tr>`;
       return;
@@ -405,11 +454,14 @@
 
     entries.forEach(([hour, data]) => {
       const row = document.createElement('tr');
+      const hourSteps = Number(data.steps) || 0;
+      const hourDuration = Math.round(Number(data.duration) || 0);
+      const hourDistanceStr = calculateDistanceKm(hourSteps).toFixed(2).replace('.', ',');
       row.innerHTML = `
         <th scope="row"><strong>${hour}</strong></th>
-        <td>${data.steps.toLocaleString('de-DE')} Schritte</td>
-        <td>${data.duration} Min.</td>
-        <td>${data.distance.replace('.', ',')} km</td>
+        <td>${hourSteps.toLocaleString('de-DE')} Schritte</td>
+        <td>${hourDuration} Min.</td>
+        <td>${hourDistanceStr} km</td>
       `;
       tbody.appendChild(row);
     });
@@ -433,7 +485,7 @@
     for (let i = 6; i >= 0; i--) {
       const d = new Date(today);
       d.setDate(today.getDate() - i);
-      const dateStr = d.toISOString().slice(0, 10);
+      const dateStr = getLocalDateString(d);
       const dayName = (i === 0) ? 'Heute' : (i === 1 ? 'Gestern' : weekdays[d.getDay()]);
       const dateFormatted = `${d.getDate().toString().padStart(2, '0')}.${(d.getMonth() + 1).toString().padStart(2, '0')}.`;
 
@@ -447,7 +499,7 @@
       if (i === 0) {
         // Heute
         daySteps = state.todaySteps;
-        dayDuration = state.todayDurationMinutes;
+        dayDuration = Math.round(state.todayDurationMinutes);
         dayDistance = calculateDistanceKm(state.todaySteps);
         dayCalories = calculateCalories(state.todaySteps);
         hasData = daySteps > 0;
@@ -456,7 +508,7 @@
         const found = (state.history || []).find(h => h.date === dateStr);
         if (found) {
           daySteps = found.steps;
-          dayDuration = found.duration;
+          dayDuration = Math.round(found.duration || 0);
           dayDistance = found.distance;
           dayCalories = found.calories;
           dayGoal = found.goal || settings.dailyGoal;
@@ -542,19 +594,21 @@
       let daySteps = 0;
       let dayDuration = 0;
       let dayDistance = 0;
+      let dayGoal = settings.dailyGoal;
       let hasRecord = false;
 
       if (day === currentDayNum) {
         daySteps = state.todaySteps;
-        dayDuration = state.todayDurationMinutes;
+        dayDuration = Math.round(state.todayDurationMinutes);
         dayDistance = calculateDistanceKm(state.todaySteps);
         hasRecord = daySteps > 0;
       } else if (day < currentDayNum) {
         const found = (state.history || []).find(h => h.date === dateStr);
         if (found) {
           daySteps = found.steps;
-          dayDuration = found.duration;
+          dayDuration = Math.round(found.duration || 0);
           dayDistance = found.distance;
+          dayGoal = found.goal || settings.dailyGoal;
           hasRecord = true;
         }
       }
@@ -563,12 +617,12 @@
       totalMonthSteps += daySteps;
       totalMonthKm += dayDistance;
       totalMonthMinutes += dayDuration;
-      if (daySteps >= settings.dailyGoal && daySteps > 0) {
+      if (daySteps >= dayGoal && daySteps > 0) {
         daysWithGoalReached++;
       }
 
       const row = document.createElement('tr');
-      const goalBadge = daySteps >= settings.dailyGoal && daySteps > 0 ? '✅ Erreicht' : (hasRecord ? '⏳ Offen' : '—');
+      const goalBadge = daySteps >= dayGoal && daySteps > 0 ? '✅ Erreicht' : (hasRecord ? '⏳ Offen' : '—');
       row.innerHTML = `
         <th scope="row"><strong>${day}. ${today.toLocaleString('de-DE', { month: 'short' })}</strong></th>
         <td>${daySteps.toLocaleString('de-DE')}</td>
@@ -580,8 +634,9 @@
     }
 
     const avgSteps = activeDaysCount > 0 ? Math.round(totalMonthSteps / activeDaysCount) : 0;
-    const hours = Math.floor(totalMonthMinutes / 60);
-    const mins = totalMonthMinutes % 60;
+    const roundedMonthMinutes = Math.round(totalMonthMinutes);
+    const hours = Math.floor(roundedMonthMinutes / 60);
+    const mins = roundedMonthMinutes % 60;
 
     const mTotalEl = document.getElementById('month-total');
     const mAvgEl = document.getElementById('month-avg');
@@ -635,7 +690,9 @@
       }
 
       const monthKm = calculateDistanceKm(monthSteps);
-      const daysPassed = (idx === currentMonthIdx) ? today.getDate() : 30;
+      const daysPassed = idx < currentMonthIdx
+        ? new Date(currentYear, idx + 1, 0).getDate()
+        : (idx === currentMonthIdx ? today.getDate() : 0);
       const dailyAvg = daysPassed > 0 ? Math.round(monthSteps / daysPassed) : 0;
       const hours = Math.round(monthDurationMin / 60);
 
@@ -664,9 +721,12 @@
     const yBestEl = document.getElementById('year-best-month');
 
     const totalCalYear = calculateCalories(totalYearSteps);
+    const startOfYear = new Date(currentYear, 0, 1);
+    const todayMidnight = new Date(currentYear, currentMonthIdx, today.getDate());
+    const dayOfYear = Math.max(1, Math.round((todayMidnight - startOfYear) / 86400000) + 1);
 
     if (yTotalEl) yTotalEl.textContent = `${totalYearSteps.toLocaleString('de-DE')} Schritte`;
-    if (yAvgEl) yAvgEl.textContent = `${Math.round(totalYearSteps / (today.getDate() || 1)).toLocaleString('de-DE')} Schritte/Tag`;
+    if (yAvgEl) yAvgEl.textContent = `${Math.round(totalYearSteps / dayOfYear).toLocaleString('de-DE')} Schritte/Tag`;
     if (yDistEl) yDistEl.textContent = `${totalYearKm.toFixed(0).replace('.', ',')} km`;
     if (yCalEl) yCalEl.textContent = `${totalCalYear.toLocaleString('de-DE')} kcal`;
     if (yBestEl) {
@@ -681,18 +741,22 @@
   // ==========================================
   // 9. SCHRITTE HINZUFÜGEN (Echte Messung & Simulation)
   // ==========================================
-  function addSteps(count) {
-    if (!state.isTracking) {
+  function addSteps(count, options = {}) {
+    if (!Number.isFinite(count) || count <= 0) return;
+
+    if (!state.isTracking && !options.forceSync) {
       announceScreenReader('Schrittzählung ist aktuell abgeschaltet. Bitte zuerst starten.');
       return;
     }
 
+    checkDateRollover();
+
     const previousSteps = state.todaySteps;
     state.todaySteps += count;
 
-    // Gehzeit aktualisieren (ca. 100 Schritte = 1 Minute)
-    const additionalMin = Math.max(1, Math.round(count / 100));
-    state.todayDurationMinutes += additionalMin;
+    // Gehzeit proportional aktualisieren (ca. 100 Schritte = 1 Minute, ohne 1-Min-Aufrundung pro Einzelschritt)
+    const additionalMin = count / 100;
+    state.todayDurationMinutes = Number((state.todayDurationMinutes + additionalMin).toFixed(2));
 
     // Stundenstatistik der aktuellen Stunde erweitern
     const currentH = new Date().getHours();
@@ -701,11 +765,15 @@
       state.hourlyData[currentHourStr] = { steps: 0, duration: 0, distance: '0.00' };
     }
     state.hourlyData[currentHourStr].steps += count;
-    state.hourlyData[currentHourStr].duration += additionalMin;
-    state.hourlyData[currentHourStr].distance = ((state.hourlyData[currentHourStr].steps * settings.stepLengthCm) / 100000).toFixed(2);
+    state.hourlyData[currentHourStr].duration = Number(
+      ((Number(state.hourlyData[currentHourStr].duration) || 0) + additionalMin).toFixed(2)
+    );
+    state.hourlyData[currentHourStr].distance = calculateDistanceKm(state.hourlyData[currentHourStr].steps).toFixed(2);
 
-    soundEffects.stepTick();
-    triggerVibrate(25);
+    if (!options.silent) {
+      soundEffects.stepTick();
+      triggerVibrate(25);
+    }
 
     // Meilenstein-Prüfung
     if (settings.speechInterval > 0) {
@@ -713,14 +781,16 @@
       const currentMilestone = Math.floor(state.todaySteps / interval) * interval;
       if (currentMilestone > state.lastAnnouncedStepMilestone) {
         state.lastAnnouncedStepMilestone = currentMilestone;
-        soundEffects.milestone();
-        triggerVibrate([50, 50, 50]);
-        speakText(`Meilenstein erreicht: ${state.todaySteps.toLocaleString('de-DE')} Schritte gelaufen!`);
+        if (!options.silent) {
+          soundEffects.milestone();
+          triggerVibrate([50, 50, 50]);
+          speakText(`Meilenstein erreicht: ${state.todaySteps.toLocaleString('de-DE')} Schritte gelaufen!`);
+        }
       }
     }
 
     // Zielerreichungs-Check
-    if (previousSteps < settings.dailyGoal && state.todaySteps >= settings.dailyGoal) {
+    if (settings.dailyGoal > 0 && previousSteps < settings.dailyGoal && state.todaySteps >= settings.dailyGoal) {
       soundEffects.goalReached();
       triggerVibrate([100, 50, 100, 50, 150]);
       speakText(`Herzlichen Glückwunsch! Du hast dein gewähltes Tagesziel von ${settings.dailyGoal.toLocaleString('de-DE')} Schritten erreicht!`);
@@ -780,7 +850,21 @@
     if (window.AndroidBridge && typeof window.AndroidBridge.isShakeEnabled === 'function') {
       settings.shakeEnabled = window.AndroidBridge.isShakeEnabled();
     }
+    settings.dailyGoal = clampNumber(settings.dailyGoal, 500, 100000, 6000);
+    settings.weightKg = clampNumber(settings.weightKg, 30, 200, 75);
+    settings.stepLengthCm = clampNumber(settings.stepLengthCm, 40, 120, 75);
+    settings.speechInterval = clampNumber(settings.speechInterval, 0, 50000, 1000);
     applyTheme(settings.theme);
+  }
+
+  function syncSettingsToNative() {
+    if (window.AndroidBridge && typeof window.AndroidBridge.syncSettings === 'function') {
+      try {
+        window.AndroidBridge.syncSettings(!!settings.shakeEnabled, !!settings.vibrationEnabled);
+      } catch (e) {
+        console.warn('Could not sync settings to native', e);
+      }
+    }
   }
 
   function saveSettings() {
@@ -790,8 +874,9 @@
       console.warn('Could not save settings', e);
     }
     if (window.AndroidBridge && typeof window.AndroidBridge.setShakeEnabled === 'function') {
-      window.AndroidBridge.setShakeEnabled(settings.shakeEnabled);
+      window.AndroidBridge.setShakeEnabled(!!settings.shakeEnabled);
     }
+    syncSettingsToNative();
   }
 
   function loadState() {
@@ -826,19 +911,40 @@
   }
 
   function applyTheme(themeName) {
+    const validThemes = ['theme-yellow-black', 'theme-white-black', 'theme-cyan-black', 'theme-light'];
+    const safeTheme = validThemes.includes(themeName) ? themeName : 'theme-yellow-black';
     document.body.className = '';
-    document.body.classList.add(themeName);
+    document.body.classList.add(safeTheme);
   }
 
   // ==========================================
   // 12. EVENT LISTENER & INITIALISIERUNG
   // ==========================================
   function setupEventListeners() {
-    // 1. Reiter / Tab Klicks
-    tabs.forEach(t => {
+    // 1. Reiter / Tab Klicks & WAI-ARIA Pfeiltasten-Navigation
+    tabs.forEach((t, idx) => {
       const btn = document.getElementById(t.id);
       if (btn) {
         btn.addEventListener('click', () => switchTab(t.id));
+        btn.addEventListener('keydown', (e) => {
+          let nextIdx = null;
+          if (e.key === 'ArrowRight') {
+            nextIdx = (idx + 1) % tabs.length;
+          } else if (e.key === 'ArrowLeft') {
+            nextIdx = (idx - 1 + tabs.length) % tabs.length;
+          } else if (e.key === 'Home') {
+            nextIdx = 0;
+          } else if (e.key === 'End') {
+            nextIdx = tabs.length - 1;
+          }
+          if (nextIdx !== null) {
+            e.preventDefault();
+            const nextTab = tabs[nextIdx];
+            switchTab(nextTab.id);
+            const nextBtn = document.getElementById(nextTab.id);
+            if (nextBtn) nextBtn.focus();
+          }
+        });
       }
     });
 
@@ -918,6 +1024,13 @@
     const btnSaveGoalChoice = document.getElementById('btn-save-goal-choice');
     const customGoalInput = document.getElementById('custom-goal-input');
 
+    function closeGoalDialogAndRestoreFocus() {
+      if (goalDialog && goalDialog.open) {
+        goalDialog.close();
+      }
+      if (btnOpenGoal) btnOpenGoal.focus();
+    }
+
     if (btnOpenGoal && goalDialog) {
       btnOpenGoal.addEventListener('click', () => {
         soundEffects.click();
@@ -926,12 +1039,16 @@
         goalDialog.showModal();
         announceScreenReader('Tagesziel auswählen geöffnet');
       });
+      goalDialog.addEventListener('cancel', () => {
+        announceScreenReader('Zielauswahl geschlossen');
+        if (btnOpenGoal) btnOpenGoal.focus();
+      });
     }
 
     if (btnCloseGoal && goalDialog) {
       btnCloseGoal.addEventListener('click', () => {
         soundEffects.click();
-        goalDialog.close();
+        closeGoalDialogAndRestoreFocus();
       });
     }
 
@@ -950,21 +1067,22 @@
     function updatePresetButtons(activeGoal) {
       presetButtons.forEach(b => {
         const val = parseInt(b.getAttribute('data-goal'), 10);
-        b.classList.toggle('active-preset', val === activeGoal);
+        const isActive = (val === activeGoal);
+        b.classList.toggle('active-preset', isActive);
+        b.setAttribute('aria-pressed', isActive ? 'true' : 'false');
       });
     }
 
     if (btnSaveGoalChoice && goalDialog) {
       btnSaveGoalChoice.addEventListener('click', () => {
-        let chosen = 6000;
-        if (customGoalInput) {
-          chosen = parseInt(customGoalInput.value, 10) || 6000;
-        }
+        const chosen = customGoalInput
+          ? clampNumber(customGoalInput.value, 500, 100000, 6000)
+          : 6000;
         settings.dailyGoal = chosen;
         settings.goalChosen = true;
         saveSettings();
         updateUI();
-        goalDialog.close();
+        closeGoalDialogAndRestoreFocus();
         soundEffects.milestone();
         triggerVibrate([60, 60]);
         speakText(`Dein Tagesziel wurde auf ${chosen.toLocaleString('de-DE')} Schritte festgelegt.`);
@@ -977,6 +1095,13 @@
     const btnCloseSettings = document.getElementById('btn-close-settings');
     const btnSaveSettings = document.getElementById('btn-save-settings');
 
+    function closeSettingsDialogAndRestoreFocus() {
+      if (settingsDialog && settingsDialog.open) {
+        settingsDialog.close();
+      }
+      if (btnOpenSettings) btnOpenSettings.focus();
+    }
+
     if (btnOpenSettings && settingsDialog) {
       btnOpenSettings.addEventListener('click', () => {
         soundEffects.click();
@@ -984,12 +1109,16 @@
         settingsDialog.showModal();
         announceScreenReader('Einstellungen geöffnet');
       });
+      settingsDialog.addEventListener('cancel', () => {
+        announceScreenReader('Einstellungen geschlossen');
+        if (btnOpenSettings) btnOpenSettings.focus();
+      });
     }
 
     if (btnCloseSettings && settingsDialog) {
       btnCloseSettings.addEventListener('click', () => {
         soundEffects.click();
-        settingsDialog.close();
+        closeSettingsDialogAndRestoreFocus();
       });
     }
 
@@ -999,7 +1128,7 @@
         saveSettings();
         applyTheme(settings.theme);
         updateUI();
-        settingsDialog.close();
+        closeSettingsDialogAndRestoreFocus();
         soundEffects.milestone();
         triggerVibrate([50, 50]);
         const shakeStatus = settings.shakeEnabled ? 'Schütteln ist eingeschaltet.' : 'Schütteln ist ausgeschaltet.';
@@ -1017,9 +1146,11 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `schrittzaehler_echte_daten_${new Date().toISOString().slice(0, 10)}.json`;
+        a.download = `schrittzaehler_echte_daten_${getLocalDateString()}.json`;
+        document.body.appendChild(a);
         a.click();
-        URL.revokeObjectURL(url);
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
         speakText('Daten wurden als Datei exportiert.');
       });
     }
@@ -1028,6 +1159,12 @@
     if (btnReset) {
       btnReset.addEventListener('click', () => {
         if (confirm('Möchtest du wirklich alle Aufzeichnungen komplett löschen und auf 0 setzen?')) {
+          if (window.AndroidBridge && typeof window.AndroidBridge.stopNativeTracking === 'function') {
+            window.AndroidBridge.stopNativeTracking();
+          }
+          if (window.AndroidBridge && typeof window.AndroidBridge.resetTodaySteps === 'function') {
+            window.AndroidBridge.resetTodaySteps();
+          }
           state.todaySteps = 0;
           state.todayDurationMinutes = 0;
           state.hourlyData = {};
@@ -1036,6 +1173,7 @@
           state.lastAnnouncedStepMilestone = 0;
           saveState();
           updateUI();
+          closeSettingsDialogAndRestoreFocus();
           soundEffects.pause();
           triggerVibrate([200]);
           speakText('Alle Aufzeichnungen wurden vollständig auf Null zurückgesetzt.');
@@ -1045,12 +1183,28 @@
 
     // 9. Tastatur-Kürzel für blinde Nutzer (Tastatursteuerung)
     window.addEventListener('keydown', (e) => {
-      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      // Keine globalen Kürzel während ein Modal-Dialog geöffnet ist
+      if ((goalDialog && goalDialog.open) || (settingsDialog && settingsDialog.open)) {
+        return;
+      }
+
+      const activeTag = document.activeElement ? document.activeElement.tagName : '';
+      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(activeTag)) {
         return;
       }
 
       const key = e.key.toLowerCase();
-      if (key === 's' || key === ' ') {
+      if (key === ' ') {
+        // Leertaste niemals von fokussierten Buttons/Links/Tabs abfangen (Barrierefreiheit!)
+        if (['BUTTON', 'A'].includes(activeTag) ||
+            (document.activeElement && document.activeElement.getAttribute('role') === 'tab')) {
+          return;
+        }
+        e.preventDefault();
+        readAloudCurrentStatus();
+      } else if (key === 's') {
         e.preventDefault();
         readAloudCurrentStatus();
       } else if (key === '1' || key === 'h') {
@@ -1108,11 +1262,11 @@
     const vibrationInput = document.getElementById('setting-vibration');
     const themeSelect = document.getElementById('setting-theme');
 
-    if (goalInput) settings.dailyGoal = parseInt(goalInput.value, 10) || 6000;
-    if (weightInput) settings.weightKg = parseInt(weightInput.value, 10) || 75;
-    if (stepLengthInput) settings.stepLengthCm = parseInt(stepLengthInput.value, 10) || 75;
+    if (goalInput) settings.dailyGoal = clampNumber(goalInput.value, 500, 100000, 6000);
+    if (weightInput) settings.weightKg = clampNumber(weightInput.value, 30, 200, 75);
+    if (stepLengthInput) settings.stepLengthCm = clampNumber(stepLengthInput.value, 40, 120, 75);
     if (shakeInput) settings.shakeEnabled = shakeInput.checked;
-    if (speechIntervalSelect) settings.speechInterval = parseInt(speechIntervalSelect.value, 10) || 0;
+    if (speechIntervalSelect) settings.speechInterval = clampNumber(speechIntervalSelect.value, 0, 50000, 0);
     if (soundInput) settings.soundEnabled = soundInput.checked;
     if (vibrationInput) settings.vibrationEnabled = vibrationInput.checked;
     if (themeSelect) settings.theme = themeSelect.value;
@@ -1121,17 +1275,38 @@
   // ==========================================
   // 13. NATIVE ANDROID BRIDGE INITIALISIERUNG
   // ==========================================
+  function syncFromNativeBridge() {
+    if (!window.AndroidBridge) return;
+    try {
+      syncSettingsToNative();
+      if (typeof window.AndroidBridge.isTrackingServiceRunning === 'function') {
+        const nativeRunning = !!window.AndroidBridge.isTrackingServiceRunning();
+        if (nativeRunning !== state.isTracking) {
+          state.isTracking = nativeRunning;
+          saveState();
+        }
+      }
+      if (typeof window.AndroidBridge.getTodaySteps === 'function') {
+        const nativeSteps = Number(window.AndroidBridge.getTodaySteps()) || 0;
+        if (nativeSteps > state.todaySteps) {
+          addSteps(nativeSteps - state.todaySteps, { silent: true, forceSync: true });
+        }
+      }
+    } catch (e) {
+      console.warn('Could not sync from native bridge', e);
+    }
+  }
+
   function setupAndroidBridge() {
     // Schrittaktualisierung vom nativen Hintergrunddienst empfangen
     window.onNativeStepUpdate = function (hardwareSteps) {
+      const stepsVal = Number(hardwareSteps);
+      if (!Number.isFinite(stepsVal) || stepsVal < 0) return;
+
       if (state.isTracking) {
-        const diff = hardwareSteps - state.todaySteps;
-        if (diff > 0 && diff < 500) {
-          addSteps(diff);
-        } else if (diff !== 0) {
-          state.todaySteps = Math.max(0, hardwareSteps);
-          saveState();
-          updateUI();
+        const diff = stepsVal - state.todaySteps;
+        if (diff > 0) {
+          addSteps(diff, { silent: diff >= 20 });
         }
       }
     };
@@ -1143,11 +1318,44 @@
     };
 
     window.onNativeShakeDetected = function () {
-      if (state.isTracking) {
+      if (state.isTracking && settings.shakeEnabled) {
         readAloudCurrentStatus();
       }
     };
+
+    window.onNativeResume = function () {
+      syncFromNativeBridge();
+      updateUI();
+    };
+
+    window.onNativePermissionDenied = function () {
+      state.isTracking = false;
+      saveState();
+      updateUI();
+      speakText('Berechtigung für körperliche Aktivität wurde verweigert. Bitte erlaube sie in den Android-Einstellungen, um Schritte zu zählen.');
+    };
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        syncFromNativeBridge();
+        updateUI();
+      }
+    });
   }
+
+  // Test-Hook für automatisierte Unit-Tests
+  window.__stepCounterApp = {
+    getLocalDateString,
+    clampNumber,
+    calculateDistanceKm,
+    calculateCalories,
+    addSteps,
+    checkDateRollover,
+    switchTab,
+    updateUI,
+    getState: () => state,
+    getSettings: () => settings
+  };
 
   // ==========================================
   // INITIALER START
@@ -1158,6 +1366,7 @@
     setupEventListeners();
     initShakeDetection();
     setupAndroidBridge();
+    syncFromNativeBridge();
     updateUI();
 
     // Beim allerersten Start: Zielauswahl anbieten
@@ -1171,7 +1380,10 @@
       }, 500);
     } else {
       setTimeout(() => {
-        announceScreenReader('Schrittzähler Barrierefrei geladen. Die Schrittzählung ist aktuell abgeschaltet. Drücke Taste P oder tippe auf Schrittzählung starten, um zu beginnen.');
+        const trackingMsg = state.isTracking
+          ? 'Die Schrittzählung ist aktiv und läuft im Hintergrund.'
+          : 'Die Schrittzählung ist aktuell abgeschaltet. Drücke Taste P oder tippe auf Schrittzählung starten, um zu beginnen.';
+        announceScreenReader(`Schrittzähler Barrierefrei geladen. ${trackingMsg}`);
       }, 400);
     }
   });

@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "build": "echo \"Ready for packaging\"",
-    "test": "echo \"No test specified\" && exit 0"
+    "test": "node --test tests/app.test.js"
   },
   "keywords": [
     "accessibility",
