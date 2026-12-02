@@ -99,6 +99,14 @@ public class StepTrackingService extends Service implements SensorEventListener,
         return (deltaX > 16f && deltaY > 16f) || (deltaX > 22f || deltaY > 22f || deltaZ > 22f);
     }
 
+    /**
+     * Die App darf nur sprechen, wenn sie sichtbar im Vordergrund geöffnet ist.
+     * Im Hintergrund wird ausschließlich gezählt.
+     */
+    static boolean shouldHandleShakeSpeech(boolean activityInForeground, boolean shakeEnabled) {
+        return activityInForeground && shakeEnabled;
+    }
+
     @SuppressWarnings("deprecation")
     public static void vibrateOneShot(Context context, long durationMs) {
         if (context == null || durationMs <= 0) return;
@@ -282,7 +290,7 @@ public class StepTrackingService extends Service implements SensorEventListener,
     }
 
     private void detectShake(SensorEvent event) {
-        if (!prefs.getBoolean(KEY_SHAKE_ENABLED, true)) {
+        if (!shouldHandleShakeSpeech(isActivityInForeground, prefs.getBoolean(KEY_SHAKE_ENABLED, true))) {
             return;
         }
 
@@ -321,21 +329,19 @@ public class StepTrackingService extends Service implements SensorEventListener,
     }
 
     private void onShakeDetected() {
-        if (isActivityInForeground) {
-            // App ist sichtbar -> WebView liest die vollständige Zusammenfassung vor (keine Doppelansage)
-            Intent broadcast = new Intent(ACTION_SHAKE_DETECTED);
-            broadcast.setPackage(getPackageName());
-            sendBroadcast(broadcast);
+        // Nur sprechen, wenn die App im Vordergrund geöffnet ist; im Hintergrund nur zählen.
+        if (!shouldHandleShakeSpeech(isActivityInForeground, prefs.getBoolean(KEY_SHAKE_ENABLED, true))) {
             return;
         }
-
-        if (prefs.getBoolean(KEY_VIBRATION_ENABLED, true)) {
-            vibrateOneShot(this, 80);
-        }
-        announceStepsSpeech();
+        Intent broadcast = new Intent(ACTION_SHAKE_DETECTED);
+        broadcast.setPackage(getPackageName());
+        sendBroadcast(broadcast);
     }
 
     public void announceStepsSpeech() {
+        if (!isActivityInForeground) {
+            return;
+        }
         if (ttsReady && tts != null) {
             String text = "Heute gelaufen: " + todaySteps + " Schritte.";
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "step_announcement");

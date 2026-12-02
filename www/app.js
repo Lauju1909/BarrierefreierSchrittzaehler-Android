@@ -58,6 +58,21 @@
 
   // Audio-Kontext für barrierefreie Earcons
   let audioCtx = null;
+  let isAppInForeground = !document.hidden;
+
+  function isAppVisible() {
+    return isAppInForeground && !document.hidden;
+  }
+
+  function stopSpeech() {
+    if ('speechSynthesis' in window && typeof window.speechSynthesis.cancel === 'function') {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (e) {
+        console.warn('Could not cancel speechSynthesis', e);
+      }
+    }
+  }
 
   // ==========================================
   // 2. AUDIO SYNTHESIS & EARCONS (Web Audio API)
@@ -78,7 +93,7 @@
   }
 
   function playTone(freq, duration, type = 'sine', volume = 0.15) {
-    if (!settings.soundEnabled) return;
+    if (!settings.soundEnabled || !isAppVisible()) return;
     try {
       initAudioContext();
       if (!audioCtx) return;
@@ -129,7 +144,7 @@
   // 3. VIBRATION / HAPTIK
   // ==========================================
   function triggerVibrate(pattern) {
-    if (!settings.vibrationEnabled) return;
+    if (!settings.vibrationEnabled || !isAppVisible()) return;
     try {
       if (window.AndroidBridge && typeof window.AndroidBridge.vibrate === 'function') {
         const duration = Array.isArray(pattern) ? (pattern[0] || 50) : Number(pattern) || 50;
@@ -148,6 +163,7 @@
   // 4. SCREENREADER LIVE REGION & SPRACHAUSGABE (TTS)
   // ==========================================
   function announceScreenReader(message, assertive = false) {
+    if (!isAppVisible()) return;
     const liveEl = document.getElementById('sr-announcements');
     if (liveEl) {
       liveEl.setAttribute('aria-live', assertive ? 'assertive' : 'polite');
@@ -159,6 +175,9 @@
   }
 
   function speakText(text) {
+    // Nur sprechen, wenn die App sichtbar im Vordergrund geöffnet ist
+    if (!isAppVisible()) return;
+
     // 1. Native Android-Brücke
     if (window.AndroidBridge && typeof window.AndroidBridge.speakText === 'function') {
       window.AndroidBridge.speakText(text);
@@ -249,7 +268,7 @@
   }
 
   function handleMotion(event) {
-    if (!settings.shakeEnabled || !state.isTracking) return;
+    if (!settings.shakeEnabled || !state.isTracking || !isAppVisible()) return;
 
     const acc = event.accelerationIncludingGravity;
     if (!acc || acc.x === null) return;
@@ -770,7 +789,9 @@
     );
     state.hourlyData[currentHourStr].distance = calculateDistanceKm(state.hourlyData[currentHourStr].steps).toFixed(2);
 
-    if (!options.silent) {
+    const silentMode = Boolean(options.silent) || !isAppVisible();
+
+    if (!silentMode) {
       soundEffects.stepTick();
       triggerVibrate(25);
     }
@@ -781,7 +802,7 @@
       const currentMilestone = Math.floor(state.todaySteps / interval) * interval;
       if (currentMilestone > state.lastAnnouncedStepMilestone) {
         state.lastAnnouncedStepMilestone = currentMilestone;
-        if (!options.silent) {
+        if (!silentMode) {
           soundEffects.milestone();
           triggerVibrate([50, 50, 50]);
           speakText(`Meilenstein erreicht: ${state.todaySteps.toLocaleString('de-DE')} Schritte gelaufen!`);
@@ -791,9 +812,11 @@
 
     // Zielerreichungs-Check
     if (settings.dailyGoal > 0 && previousSteps < settings.dailyGoal && state.todaySteps >= settings.dailyGoal) {
-      soundEffects.goalReached();
-      triggerVibrate([100, 50, 100, 50, 150]);
-      speakText(`Herzlichen Glückwunsch! Du hast dein gewähltes Tagesziel von ${settings.dailyGoal.toLocaleString('de-DE')} Schritten erreicht!`);
+      if (!silentMode) {
+        soundEffects.goalReached();
+        triggerVibrate([100, 50, 100, 50, 150]);
+        speakText(`Herzlichen Glückwunsch! Du hast dein gewähltes Tagesziel von ${settings.dailyGoal.toLocaleString('de-DE')} Schritten erreicht!`);
+      }
     }
 
     saveState();
@@ -1306,26 +1329,32 @@
       if (state.isTracking) {
         const diff = stepsVal - state.todaySteps;
         if (diff > 0) {
-          addSteps(diff, { silent: diff >= 20 });
+          addSteps(diff, { silent: diff >= 20 || !isAppVisible() });
         }
       }
     };
 
     window.onNativeStepDetected = function () {
       if (state.isTracking) {
-        addSteps(1);
+        addSteps(1, { silent: !isAppVisible() });
       }
     };
 
     window.onNativeShakeDetected = function () {
-      if (state.isTracking && settings.shakeEnabled) {
+      if (state.isTracking && settings.shakeEnabled && isAppVisible()) {
         readAloudCurrentStatus();
       }
     };
 
     window.onNativeResume = function () {
+      isAppInForeground = true;
       syncFromNativeBridge();
       updateUI();
+    };
+
+    window.onNativePause = function () {
+      isAppInForeground = false;
+      stopSpeech();
     };
 
     window.onNativePermissionDenied = function () {
@@ -1336,7 +1365,11 @@
     };
 
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) {
+      if (document.hidden) {
+        isAppInForeground = false;
+        stopSpeech();
+      } else {
+        isAppInForeground = true;
         syncFromNativeBridge();
         updateUI();
       }
@@ -1353,6 +1386,8 @@
     checkDateRollover,
     switchTab,
     updateUI,
+    speakText,
+    isAppVisible,
     getState: () => state,
     getSettings: () => settings
   };

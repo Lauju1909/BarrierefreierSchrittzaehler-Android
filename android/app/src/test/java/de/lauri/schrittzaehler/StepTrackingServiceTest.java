@@ -46,4 +46,12 @@ public class StepTrackingServiceTest {
         assertNotNull(date);
         assertTrue("Expected YYYY-MM-DD format, got: " + date, date.matches("\\d{4}-\\d{2}-\\d{2}"));
     }
+
+    @Test
+    public void shouldHandleShakeSpeech_onlyTrueWhenAppOpenAndShakeEnabled() {
+        assertFalse(StepTrackingService.shouldHandleShakeSpeech(false, true));
+        assertFalse(StepTrackingService.shouldHandleShakeSpeech(false, false));
+        assertFalse(StepTrackingService.shouldHandleShakeSpeech(true, false));
+        assertTrue(StepTrackingService.shouldHandleShakeSpeech(true, true));
+    }
 }

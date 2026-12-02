@@ -314,3 +314,42 @@ test('CSS meets 52px minimum touch target guideline and HTML has required ARIA a
   assert.match(indexHtmlSource, /id="sr-announcements"[^>]*aria-live="assertive"/);
   assert.match(indexHtmlSource, /id="btn-toggle-tracking"[^>]*aria-pressed="false"/);
 });
+
+test('App only speaks while open/visible and counts silently in background', () => {
+  const bridgeSpeeches = [];
+  const mockBridge = {
+    isNativeAndroid: () => true,
+    isTrackingServiceRunning: () => true,
+    getTodaySteps: () => 0,
+    syncSettings: () => {},
+    speakText: (t) => bridgeSpeeches.push(t),
+    vibrate: () => {}
+  };
+
+  const { app, window, document } = loadAppInSandbox({
+    nativeBridge: mockBridge,
+    storedSettings: { goalChosen: true, dailyGoal: 1000, speechInterval: 500, shakeEnabled: true }
+  });
+  bridgeSpeeches.length = 0;
+
+  // App geht in den Hintergrund -> darf nur noch zählen, nicht sprechen
+  window.onNativePause();
+  document.hidden = true;
+  assert.equal(app.isAppVisible(), false);
+
+  window.onNativeStepUpdate(500);
+  window.onNativeStepUpdate(1000);
+  window.onNativeShakeDetected();
+  app.speakText('Darf im Hintergrund nicht gesprochen werden');
+
+  assert.equal(app.getState().todaySteps, 1000);
+  assert.equal(bridgeSpeeches.length, 0);
+
+  // App wird wieder geöffnet -> darf wieder sprechen
+  document.hidden = false;
+  window.onNativeResume();
+  assert.equal(app.isAppVisible(), true);
+
+  window.onNativeShakeDetected();
+  assert.equal(bridgeSpeeches.length, 1);
+});

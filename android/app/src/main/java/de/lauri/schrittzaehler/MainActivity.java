@@ -79,6 +79,14 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPause() {
         StepTrackingService.isActivityInForeground = false;
+        if (androidBridge != null) {
+            androidBridge.stopSpeaking();
+        }
+        WebView webView = (getBridge() != null) ? getBridge().getWebView() : null;
+        if (webView != null) {
+            webView.post(() -> webView.evaluateJavascript(
+                    "if (window.onNativePause) window.onNativePause();", null));
+        }
         super.onPause();
     }
 

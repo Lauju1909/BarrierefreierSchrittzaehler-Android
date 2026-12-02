@@ -30,10 +30,19 @@ public class AndroidBridge {
                 if (ttsReady && pendingSpeech != null) {
                     String toSpeak = pendingSpeech;
                     pendingSpeech = null;
-                    tts.speak(toSpeak, TextToSpeech.QUEUE_FLUSH, null, "bridge_speech");
+                    if (StepTrackingService.isActivityInForeground) {
+                        tts.speak(toSpeak, TextToSpeech.QUEUE_FLUSH, null, "bridge_speech");
+                    }
                 }
             }
         });
+    }
+
+    public void stopSpeaking() {
+        pendingSpeech = null;
+        if (tts != null) {
+            tts.stop();
+        }
     }
 
     public void destroy() {
@@ -108,7 +117,12 @@ public class AndroidBridge {
     @JavascriptInterface
     public void speakText(String text) {
         if (text == null || text.isEmpty()) return;
+        if (!StepTrackingService.isActivityInForeground) return;
         activity.runOnUiThread(() -> {
+            if (!StepTrackingService.isActivityInForeground) {
+                pendingSpeech = null;
+                return;
+            }
             if (ttsReady && tts != null) {
                 tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bridge_speech");
             } else {
